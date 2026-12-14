@@ -353,7 +353,7 @@ function Model({ user, id, back, sel, toggle, share, flash }) {
   );
 }
 
-function Basket({ user, ids, back, remove }) {
+function Basket({ user, ids, back, remove, flash }) {
   const [d, setD] = useState(null);
   const [files, setFiles] = useState([]);
   const [msg, setMsg] = useState('');
@@ -375,17 +375,43 @@ function Basket({ user, ids, back, remove }) {
     api.shareFiles(ids).then((f) => { if (active) setFiles(f); }).catch(() => {});
     return () => { active = false; };
   }, [ids]);
+  const openWa = (url) => window.open(url, '_blank', 'noopener,noreferrer');
   const send = () => {
     api.logShare(user, ids);
-    const openWa = () => window.open('https://wa.me/?text=' + encodeURIComponent(msg), '_blank');
+    const fallback = () => openWa('https://wa.me/?text=' + encodeURIComponent(msg));
     if (files.length && navigator.canShare && navigator.canShare({ files })) {
-      return navigator.share({ files, text: msg }).catch((e) => { if (e?.name !== 'AbortError') openWa(); });
+      return navigator.share({ files, text: msg }).catch((e) => { if (e?.name !== 'AbortError') fallback(); });
     }
     if (navigator.share) {
-      return navigator.share({ text: msg }).catch((e) => { if (e?.name !== 'AbortError') openWa(); });
+      return navigator.share({ text: msg }).catch((e) => { if (e?.name !== 'AbortError') fallback(); });
     }
-    openWa();
+    fallback();
   };
+  const openWaWeb = () => {
+    api.logShare(user, ids);
+    openWa('https://web.whatsapp.com/send?text=' + encodeURIComponent(msg));
+  };
+  const copyMsg = async () => {
+    try {
+      await navigator.clipboard.writeText(msg);
+      flash('Message copied');
+    } catch {
+      flash('Could not copy message', 'err');
+    }
+  };
+  const savePhotos = () => {
+    if (!files.length) return flash('No photos to save', 'err');
+    for (const f of files) {
+      const url = URL.createObjectURL(f);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = f.name || 'model.jpg';
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+    flash(`Saved ${files.length} ${files.length === 1 ? 'photo' : 'photos'}`);
+  };
+  const canShareFiles = Boolean(typeof navigator !== 'undefined' && navigator.canShare && files.length && navigator.canShare({ files }));
   return (
     <>
       <Top user={user} title="Share" />
@@ -404,6 +430,20 @@ function Basket({ user, ids, back, remove }) {
         ))}
         <label className="label" htmlFor="msg">Message</label>
         <textarea id="msg" className="msg" value={msg} onChange={(e) => setMsg(e.target.value)} />
+        {d && d.items.length > 0 && (
+          <>
+            <span className="two" style={{ marginTop: 10, flexWrap: 'wrap' }}>
+              <button type="button" className="btn" onClick={copyMsg}>Copy message</button>
+              {files.length > 0 && <button type="button" className="btn" onClick={savePhotos}>Save photos ({files.length})</button>}
+              <button type="button" className="btn" onClick={openWaWeb}>Open WhatsApp Web</button>
+            </span>
+            {!canShareFiles && (
+              <p className="hint" style={{ marginTop: 8 }}>
+                Tip: On a phone, <strong>Send via WhatsApp</strong> lets you pick <strong>WhatsApp Business</strong> with photos attached. On desktop/web, use <strong>Save photos</strong> + <strong>Copy message</strong> and paste into your open WhatsApp Business Web tab.
+              </p>
+            )}
+          </>
+        )}
       </div>
       <div className="bar"><button className="btn primary" style={{ flex: 1 }} onClick={send} disabled={!d || d.items.length === 0}>Send via WhatsApp</button></div>
     </>
@@ -529,7 +569,7 @@ export default function App() {
       {scr.name === 'list' && <List user={user} sel={sel} toggle={toggle} logout={logout} open={(id) => setScr({ name: 'model', id })} openBasket={() => go('basket')} newModel={() => go('new')} />}
       {scr.name === 'new' && <NewModel user={user} back={home} done={(id, name) => { setScr({ name: 'model', id }); flash(`Model "${name}" created`); }} />}
       {scr.name === 'model' && <Model user={user} id={scr.id} back={home} sel={sel} toggle={toggle} flash={flash} share={(id) => { setSel([id]); go('basket'); }} />}
-      {scr.name === 'basket' && <Basket user={user} ids={sel} remove={toggle} />}
+      {scr.name === 'basket' && <Basket user={user} ids={sel} remove={toggle} flash={flash} />}
       {scr.name === 'menu' && <Menu user={user} logout={logout} go={go} />}
       {scr.name === 'log' && <LogScreen user={user} back={() => go('menu')} />}
       {scr.name === 'users' && <UsersScreen user={user} back={() => go('menu')} flash={flash} />}
