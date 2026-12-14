@@ -1,0 +1,29 @@
+await check('rules', 'R11', 'The last active Admin cannot be disabled or demoted', 'Count the other active Admins inside the same database transaction before disabling or demoting.', async () => {
+  const a2 = await mkUser(['admin'], 'adm');
+  const recovery = "If you are now locked out, run:  update users set active = true where username = 'owner';";
+  let off = null;
+  let self = null;
+  let demote = null;
+  try {
+    // Test Admins left over from earlier runs would hide the rule, so switch them off first.
+    const all = listOf((await call('GET', '/api/users', { token: ownerTok })).data);
+    for (const u of all) {
+      if (u.username !== 'owner' && u.username !== a2.username && u.active !== false && Array.isArray(u.roles) && u.roles.includes('admin')) {
+        await call('PATCH', '/api/users/' + u.username + '/active', { token: ownerTok, json: { active: false } });
+      }
+    }
+    off = await call('PATCH', '/api/users/owner/active', { token: a2.token, json: { active: false } });
+    if (off.status < 300) {
+      self = await call('PATCH', '/api/users/' + a2.username + '/active', { token: a2.token, json: { active: false } });
+      demote = await call('PATCH', '/api/users/' + a2.username + '/roles', { token: a2.token, json: { roles: ['sales'] } });
+    }
+  } finally {
+    await call('PATCH', '/api/users/owner/active', { token: a2.token, json: { active: true } });
+    if (dbReady) await db.query("update users set active = true where username = 'owner'");
+    const l = await login('owner', '111111');
+    if (l.token) ownerTok = l.token;
+  }
+  if (!off || off.status >= 300) unsure('Setup problem: a second Admin could not disable the first (' + (off && off.status) + ').');
+  expect(is4xx(self.status), 'The last Admin could disable themselves (status ' + self.status + '). ' + recovery);
+  expect(is4xx(demote.status), 'The last Admin could remove their own Admin role (status ' + demote.status + '). ' + recovery);
+});

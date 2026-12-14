@@ -1,0 +1,10 @@
+BEGIN;
+DELETE FROM pieces WHERE model_id IN (SELECT id FROM models WHERE id IN (35,36,37,38) AND name LIKE 'T-316238-%');
+DELETE FROM model_photos WHERE model_id IN (SELECT id FROM models WHERE id IN (35,36,37,38) AND name LIKE 'T-316238-%');
+DELETE FROM models WHERE id IN (35,36,37,38) AND name LIKE 'T-316238-%';
+DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE id = 20 AND username = 't_log_316238');
+UPDATE users SET active = false WHERE id = 20 AND username = 't_log_316238';
+COMMIT;
+SELECT count(*) AS total_models FROM models;
+SELECT id, name FROM models WHERE name LIKE 'T-%';
+SELECT id, username, active FROM users WHERE username LIKE 't\_%';

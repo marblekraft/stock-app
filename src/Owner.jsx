@@ -1,0 +1,172 @@
+import { useEffect, useState } from 'react';
+import * as api from './api';
+import { Top } from './ui';
+
+const ROLES = ['sales', 'owner', 'admin'];
+const cap = (s) => s[0].toUpperCase() + s.slice(1);
+const when = (t) => new Date(t).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+
+// ---------- Menu: who is signed in, owner tools, sign out ----------
+export function Menu({ user, logout, go }) {
+  const until = new Date(api.sessionExpiry()).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
+  const rows = [
+    api.can.viewLog(user) && ['log', 'Activity log', 'Who did what, and when'],
+    api.can.createModel(user) && ['new', 'New model', 'Add a model with photos'],
+    api.can.manageUsers(user) && ['users', 'Users and roles', 'Logins, roles and PINs'],
+  ].filter(Boolean);
+  return (
+    <>
+      <Top user={user} title="Menu" />
+      <div className="scroll">
+        <section className="panel account" style={{ marginTop: 0 }}>
+          <div className="avatar" aria-hidden="true">{user.name[0].toUpperCase()}</div>
+          <div>
+            <p className="name">{user.name}</p>
+            <p className="sub">@{user.username} · {api.roleText(user)}</p>
+            <p className="sub">Signed in until {until}</p>
+          </div>
+        </section>
+        {rows.length > 0 && (
+          <>
+            <h2 className="sec">Owner and Admin tools</h2>
+            <ul className="menu">
+              {rows.map(([k, t, s]) => (
+                <li key={k}>
+                  <button onClick={() => go(k)}>
+                    <span><span className="name">{t}</span><span className="sub">{s}</span></span>
+                    <span aria-hidden="true">›</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+        <button className="btn" style={{ width: '100%', marginTop: 24 }} onClick={logout}>Sign out</button>
+      </div>
+    </>
+  );
+}
+
+// ---------- Activity log (Owner and Admin) ----------
+const GROUPS = {
+  All: null,
+  Stock: ['add_stock', 'status', 'made_to_order'],
+  Shares: ['share'],
+  Models: ['create_model', 'update_model'],
+  Users: ['login', 'user_add', 'user_active', 'user_roles', 'user_pin'],
+};
+const LABEL = {
+  login: 'Signed in', add_stock: 'Added stock', status: 'Changed status', made_to_order: 'Made-to-order switch',
+  share: 'Tapped Share', create_model: 'Created model', update_model: 'Edited model',
+  user_add: 'Added user', user_active: 'Changed access', user_roles: 'Changed roles', user_pin: 'Reset PIN',
+};
+const detail = (e) => {
+  const d = e.detail || {};
+  switch (e.action) {
+    case 'add_stock': return d.count + ' × ' + d.model;
+    case 'status': return d.model + ': ' + d.from.replace('_', ' ') + ' → ' + d.to.replace('_', ' ') + (d.to === 'sold' ? ' at ₹ ' + d.soldPrice : d.oldSoldPrice ? ' (was sold at ₹ ' + d.oldSoldPrice + ')' : '');
+    case 'made_to_order': return d.model + ': ' + (d.to ? 'on' : 'off');
+    case 'share': return d.models.length + (d.models.length === 1 ? ' model' : ' models');
+    case 'create_model': return d.model;
+    case 'update_model': return d.model + ': ' + d.field + ' ' + d.from + ' → ' + d.to;
+    case 'user_add': return '@' + d.user + ' (' + d.roles.join(', ') + ')';
+    case 'user_active': return '@' + d.user + ': ' + (d.active ? 'enabled' : 'disabled');
+    case 'user_roles': return '@' + d.user + ': ' + d.roles.join(', ');
+    case 'user_pin': return '@' + d.user;
+    default: return '';
+  }
+};
+
+export function LogScreen({ user, back }) {
+  const [g, setG] = useState('All');
+  const [all, setAll] = useState([]);
+  const [err, setErr] = useState('');
+  useEffect(() => {
+    api.getLog().then((items) => setAll([...items].reverse()), (e) => setErr(e.message));
+  }, []);
+  const rows = all.filter((e) => !GROUPS[g] || GROUPS[g].includes(e.action));
+  return (
+    <>
+      <Top user={user} title="Activity log" back={back} />
+      <div className="scroll">
+        <div className="chips" style={{ paddingTop: 0 }}>
+          {Object.keys(GROUPS).filter((k) => api.SHOW_STOCK || k !== 'Stock').map((k) => (
+            <button key={k} className={'chip' + (k === g ? ' on' : '')} aria-pressed={k === g} onClick={() => setG(k)}>{k}</button>
+          ))}
+        </div>
+        {err && <p className="err" role="alert">{err}</p>}
+        {rows.length === 0 ? (
+          <p className="empty">Nothing here yet. Actions taken in the app appear in this list.</p>
+        ) : (
+          <section className="panel flush">
+            {rows.map((e, i) => (
+              <div className="entry" key={e.id || i}>
+                <p className="name">{LABEL[e.action] || e.action}</p>
+                <p className="sub">{detail(e)}</p>
+                <p className="sub">{e.by} · {when(e.at)}</p>
+              </div>
+            ))}
+          </section>
+        )}
+        <p className="hint" style={{ marginTop: 16 }}>Saved in PostgreSQL — append-only activity log.</p>
+      </div>
+    </>
+  );
+}
+
+// ---------- Users and roles (Admin) ----------
+const blank = { name: '', username: '', pin: '', roles: ['sales'] };
+
+export function UsersScreen({ user, back }) {
+  const [list, setList] = useState([]);
+  const [err, setErr] = useState('');
+  const [f, setF] = useState(blank);
+  const [open, setOpen] = useState(false);
+  const load = () => api.listUsers(user).then(setList, (e) => setErr(e.message));
+  useEffect(() => { load(); }, []);
+  const run = (p) => { setErr(''); p.then(load, (e) => setErr(e.message)); };
+  const flip = (roles, r) => (roles.includes(r) ? roles.filter((y) => y !== r) : [...roles, r]);
+  const add = () => api.addUser(user, f).then(() => { setF(blank); setOpen(false); setErr(''); load(); }, (e) => setErr(e.message));
+  const reset = (x) => {
+    const pin = window.prompt('New 6-digit PIN for ' + x.name); // replace with a proper sheet later
+    if (pin) run(api.resetPin(user, x.username, pin));
+  };
+  return (
+    <>
+      <Top user={user} title="Users and roles" back={back} right={<button className="btn" onClick={() => setOpen(!open)}>{open ? 'Close' : '+ Add user'}</button>} />
+      <div className="scroll">
+        {err && <p className="err" role="alert">{err}</p>}
+        {open && (
+          <section className="panel" style={{ marginTop: 0 }}>
+            <label className="lab" style={{ marginTop: 0 }}>Name<input className="field" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></label>
+            <label className="lab">Username<input className="field" value={f.username} autoCapitalize="none" onChange={(e) => setF({ ...f, username: e.target.value })} /></label>
+            <label className="lab">6-digit PIN<input className="field" inputMode="numeric" maxLength={6} value={f.pin} onChange={(e) => setF({ ...f, pin: e.target.value.replace(/\D/g, '') })} /></label>
+            <div className="roles">
+              {ROLES.map((r) => (
+                <label key={r} className="chk"><input type="checkbox" checked={f.roles.includes(r)} onChange={() => setF({ ...f, roles: flip(f.roles, r) })} />{cap(r)}</label>
+              ))}
+            </div>
+            <button className="btn primary" style={{ width: '100%' }} onClick={add}>Save user</button>
+          </section>
+        )}
+        {list.map((x) => (
+          <section className="panel" key={x.username}>
+            <div className="row" style={{ marginTop: 0 }}>
+              <div><p className="name">{x.name}</p><p className="sub">@{x.username}</p></div>
+              <span className={'tag ' + (x.active === false ? 'grey' : 'green')}>{x.active === false ? 'Disabled' : 'Active'}</span>
+            </div>
+            <div className="roles">
+              {ROLES.map((r) => (
+                <label key={r} className="chk"><input type="checkbox" checked={x.roles.includes(r)} onChange={() => run(api.setRoles(user, x.username, flip(x.roles, r)))} />{cap(r)}</label>
+              ))}
+            </div>
+            <span className="two">
+              <button className="btn" onClick={() => reset(x)}>Reset PIN</button>
+              <button className="btn" onClick={() => run(api.setActive(user, x.username, x.active === false))}>{x.active === false ? 'Enable' : 'Disable'}</button>
+            </span>
+          </section>
+        ))}
+      </div>
+    </>
+  );
+}

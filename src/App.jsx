@@ -1,0 +1,478 @@
+import { useEffect, useRef, useState } from 'react';
+import * as api from './api';
+import { shrink } from './photos';
+import { Top } from './ui';
+import { Menu, LogScreen, UsersScreen } from './Owner';
+
+const CATS = ['All', 'Murti', 'Mandir'];
+const AVAIL = [['in_stock', 'In stock'], ['past', 'Past work']];
+const MAX_IMAGES = 10;
+const rupees = (n) => '₹ ' + n.toLocaleString('en-IN');
+const Tag = ({ tone, children }) => <span className={'tag ' + tone}>{children}</span>;
+const stateTag = (c) => (c.in_stock ? ['green', c.in_stock + ' in stock'] : c.reserved ? ['blue', c.reserved + ' reserved'] : ['grey', 'Past work']);
+
+const gcd = (a, b) => (b ? gcd(b, a % b) : a);
+
+function Viewer({ v, close }) {
+  const [rw, rh] = v.ratio;
+  const k = Math.min(366 / rw, 600 / rh);
+  const d = gcd(rw, rh);
+  const text = rw / d <= 20 ? rw / d + ':' + rh / d : (rw / rh).toFixed(2) + ':1';
+  return (
+    <div className="viewer" role="dialog" aria-label={v.title + ' photo'}>
+      <div className="vtop"><span>{v.title}</span><button aria-label="Close photo" onClick={close}>✕</button></div>
+      <div className="vbody">
+        <div style={{ width: rw * k, height: rh * k, borderRadius: 8, backgroundColor: '#eceae6', backgroundImage: v.image, backgroundSize: 'contain', backgroundRepeat: 'no-repeat', backgroundPosition: 'center' }} />
+      </div>
+      <div className="vcap">Original ratio {text}</div>
+    </div>
+  );
+}
+
+function Login({ onDone }) {
+  const setup = api.needsSetup();
+  const [name, setName] = useState('');
+  const [u, setU] = useState('');
+  const [pin, setPin] = useState('');
+  const [err, setErr] = useState('');
+  const submit = (e) => {
+    e.preventDefault();
+    const call = setup ? api.setupOwner({ name, username: u, pin }) : api.login(u, pin);
+    call.then(onDone, (x) => setErr(x.message));
+  };
+  return (
+    <form className="login" onSubmit={submit}>
+      <h1>{setup ? 'Create Owner Account' : 'Sign in'}</h1>
+      {setup && (
+        <label>Name
+          <input className="field" value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" />
+        </label>
+      )}
+      <label>Username
+        <input className="field" value={u} onChange={(e) => setU(e.target.value)} autoCapitalize="none" autoComplete="username" />
+      </label>
+      <label>6-digit PIN
+        <input className="field" type="password" inputMode="numeric" maxLength={6} value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))} autoComplete={setup ? 'new-password' : 'current-password'} />
+      </label>
+      {err && <p className="err" role="alert">{err}</p>}
+      <button className="btn primary" disabled={(setup && !name.trim()) || !u.trim() || pin.length !== 6}>
+        {setup ? 'Create Owner Account' : 'Sign in'}
+      </button>
+    </form>
+  );
+}
+
+function AddStock({ user, close, openNew, done }) {
+  const [q, setQ] = useState('');
+  const [res, setRes] = useState([]);
+  const [m, setM] = useState(null);
+  const [n, setN] = useState(1);
+  const [err, setErr] = useState('');
+  useEffect(() => { api.listModels({ q, limit: 6 }).then((r) => setRes(r.items)); }, [q]);
+  const add = () =>
+    api.addStock(user, m.id, n).then(
+      () => done(n + (n === 1 ? ' piece' : ' pieces') + ' added to ' + m.name + ' ' + m.size + '.'),
+      (e) => setErr(e.message)
+    );
+  return (
+    <div className="sheet" role="dialog" aria-label="Add stock">
+      <div className="stop"><h1>Add stock</h1><button className="x" aria-label="Close" onClick={close}>✕</button></div>
+      <div className="scroll">
+        {!m ? (
+          <>
+            <label className="label" htmlFor="sq" style={{ marginTop: 0 }}>Which model?</label>
+            <input id="sq" className="field" placeholder="Search models" value={q} onChange={(e) => setQ(e.target.value)} />
+            <ul className="pick">
+              {res.map((x) => (
+                <li key={x.id}>
+                  <button onClick={() => setM(x)}>
+                    <span className="mini" style={{ backgroundImage: api.cover(x) }} />
+                    <span><span className="name">{x.name}</span><span className="sub">{x.category} · {x.size} · {x.material}</span></span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+            {res.length === 0 && <p className="empty">No models match.</p>}
+            {api.can.createModel(user) && <button className="btn" onClick={openNew}>+ New model</button>}
+          </>
+        ) : (
+          <>
+            <div className="brow">
+              <div className="mini" style={{ backgroundImage: api.cover(m) }} />
+              <div><div className="name">{m.name}</div><p className="sub">{m.category} · {m.size} · {m.material}</p></div>
+              <button className="btn" style={{ width: 'auto', fontSize: 14, fontWeight: 500, padding: '0 14px', color: 'var(--text)' }} onClick={() => { setM(null); setErr(''); }}>Change</button>
+            </div>
+            <span className="label">How many pieces?</span>
+            <span className="two" style={{ marginTop: 8 }}>
+              <button className="btn" aria-label="Fewer pieces" onClick={() => setN(Math.max(1, n - 1))}>−</button>
+              <strong className="count">{n}</strong>
+              <button className="btn" aria-label="More pieces" onClick={() => setN(Math.min(50, n + 1))}>+</button>
+            </span>
+            {err && <p className="err" role="alert">{err}</p>}
+            <button className="btn primary" style={{ width: '100%', marginTop: 24 }} onClick={add}>Add {n} {n === 1 ? 'piece' : 'pieces'}</button>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+const BATCH = 40;
+const memo = { q: '', cat: 'All', avail: 'any', top: 0 }; // remembered while a model is open
+
+function List({ user, sel, toggle, open, openBasket, logout, newModel }) {
+  const [q, setQ] = useState(memo.q);
+  const [cat, setCat] = useState(memo.cat);
+  const [avail, setAvail] = useState(memo.avail);
+  const [items, setItems] = useState(null);
+  const [next, setNext] = useState(null);
+  const [total, setTotal] = useState(0);
+  const [view, setView] = useState(null);
+  const [sheet, setSheet] = useState(false);
+  const [note, setNote] = useState('');
+  const [tick, setTick] = useState(0);
+  const [showTop, setShowTop] = useState(false);
+  const [pct, setPct] = useState(0);
+  const box = useRef(null);
+  const restored = useRef(false);
+  useEffect(() => { memo.q = q; memo.cat = cat; memo.avail = avail; }, [q, cat, avail]);
+  useEffect(() => {
+    api.listModels({ q, cat, avail: api.SHOW_STOCK ? avail : 'any', limit: BATCH, showHidden: api.can.editModels(user) }).then((r) => { setItems(r.items); setNext(r.next); setTotal(r.total); });
+  }, [q, cat, avail, tick]);
+  useEffect(() => {
+    if (items && !restored.current && box.current) { box.current.scrollTop = memo.top; restored.current = true; }
+  }, [items]);
+  const toTop = () => { memo.top = 0; if (box.current) box.current.scrollTop = 0; };
+  const more = () => api.listModels({ q, cat, avail: api.SHOW_STOCK ? avail : 'any', cursor: next, limit: BATCH, showHidden: api.can.editModels(user) }).then((r) => { setItems((x) => [...x, ...r.items]); setNext(r.next); });
+  const full = sel.length >= MAX_IMAGES;
+  return (
+    <>
+      <Top
+        user={user}
+        title={api.SHOW_STOCK ? 'Stock' : 'Gallery'}
+        right={api.SHOW_STOCK ? <button className="btn" onClick={() => { setNote(''); setSheet(true); }}>+ Add stock</button> : null}
+      />
+      <div className="scroll list" ref={box} onScroll={(e) => {
+        const el = e.currentTarget;
+        memo.top = el.scrollTop;
+        setShowTop(el.scrollTop > el.clientHeight);
+        setPct(Math.min(1, el.scrollTop / Math.max(1, el.scrollHeight - el.clientHeight)));
+      }}>
+        <label className="sub" htmlFor="q" style={{ position: 'absolute', left: -9999 }}>Search models</label>
+        <input id="q" className="field" style={{ marginTop: 0 }} placeholder="Search models" value={q} onChange={(e) => { setQ(e.target.value); toTop(); }} />
+        <div className="chips">
+          {CATS.map((c) => (
+            <button key={c} className={'chip' + (c === cat ? ' on' : '')} aria-pressed={c === cat} onClick={() => { setCat(c); toTop(); }}>{c}</button>
+          ))}
+        </div>
+        {api.SHOW_STOCK && (
+          <div className="chips tight">
+            {AVAIL.map(([k, label]) => (
+              <button key={k} className={'chip' + (avail === k ? ' on' : '')} aria-pressed={avail === k} onClick={() => { setAvail(avail === k ? 'any' : k); toTop(); }}>{label}</button>
+            ))}
+          </div>
+        )}
+        {note && <p className="banner ok" role="status">{note}</p>}
+        {items && (
+          <>
+            <div className="grid">
+              {items.map((m) => {
+                const picked = sel.includes(m.id);
+                const [tone, text] = m.hidden ? ['grey', 'Hidden'] : stateTag(api.counts(m));
+                return (
+                  <div className="card" key={m.id}>
+                    <button className="thumb" aria-label={'View ' + m.name + ' photo'} style={{ backgroundImage: api.cover(m) }} onClick={() => setView({ title: m.name, ratio: m.ratio, image: api.cover(m) })} />
+                    <div>
+                      <div className="name"><a href="#" onClick={(e) => { e.preventDefault(); open(m.id); }} style={{ color: 'inherit', textDecoration: 'none' }}>{m.name}</a></div>
+                      <p className="sub">{m.category} · {m.size}</p>
+                      <p className="sub" style={{ fontSize: 12 }}>{m.material}</p>
+                    </div>
+                    <div className="meta">
+                      {api.SHOW_STOCK || m.hidden ? <Tag tone={tone}>{text}</Tag> : <span className="sub">{rupees(m.price)}</span>}
+                      <button className={'sel' + (picked ? ' on' : '')} aria-pressed={picked} aria-label={(picked ? 'Deselect ' : 'Select ') + m.name} disabled={!picked && full} onClick={() => toggle(m.id)}><span>{picked ? '✓' : '+'}</span></button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+            {total === 0 && <p className="empty">No models match your search.</p>}
+            {next !== null && <button className="btn" style={{ width: '100%', marginTop: 16 }} onClick={more}>Show more models</button>}
+            <p className="sub" style={{ textAlign: 'center', marginTop: 16 }}>{total} {total === 1 ? 'model' : 'models'}</p>
+          </>
+        )}
+      </div>
+      {sel.length > 0 && (
+        <div className="bar">
+          <div><div className="name">{sel.length} selected</div><p className="sub" style={{ fontSize: 12 }}>{sel.length} of {MAX_IMAGES} images</p></div>
+          <button className="btn primary" onClick={openBasket}>Review &amp; Share</button>
+        </div>
+      )}
+      {showTop && (
+        <button
+          className="totop"
+          aria-label={'Back to top, ' + Math.round(pct * 100) + '% scrolled'}
+          style={{ bottom: sel.length > 0 ? 'calc(160px + env(safe-area-inset-bottom))' : 'calc(88px + env(safe-area-inset-bottom))' }}
+          onClick={() => box.current.scrollTo({ top: 0, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })}
+        >
+          <svg className="ring" width="48" height="48" viewBox="0 0 48 48" aria-hidden="true">
+            <circle cx="24" cy="24" r="22" fill="none" stroke="#e7e5e4" strokeWidth="3" />
+            <circle cx="24" cy="24" r="22" fill="none" stroke="#1c1917" strokeWidth="3" strokeLinecap="round" strokeDasharray={138.23} strokeDashoffset={138.23 * (1 - pct)} transform="rotate(-90 24 24)" />
+          </svg>
+          <svg className="arrow" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7" /></svg>
+        </button>
+      )}
+      {view && <Viewer v={view} close={() => setView(null)} />}
+      {sheet && <AddStock user={user} close={() => setSheet(false)} openNew={() => { setSheet(false); newModel(); }} done={(msg) => { setSheet(false); setNote(msg); setTick((x) => x + 1); }} />}
+    </>
+  );
+}
+
+function Model({ user, id, back, sel, toggle, share }) {
+  const [m, setM] = useState(null);
+  const [err, setErr] = useState('');
+  const [n, setN] = useState(1);
+  const [view, setView] = useState(null);
+  const [edit, setEdit] = useState({ name: '', category: 'Murti', size: '', material: 'Natural Marble', price: '' });
+  const load = () => api.getModel(id).then((x) => {
+    setM({ ...x, pieces: [...x.pieces] });
+    setEdit({ name: x.name, category: x.category, size: x.size, material: x.material, price: String(x.price) });
+  });
+  useEffect(() => { load(); }, [id]);
+  const run = (p) => { setErr(''); p.then(load, (e) => setErr(e.message)); };
+  if (!m) return null;
+  const c = api.counts(m);
+  const picked = sel.includes(m.id);
+  const tag = (p) => (p.status === 'in_stock' ? 'Customisable' : 'Can be recreated');
+  const change = (p, v) => {
+    if (v !== 'sold') return run(api.setStatus(user, m.id, p.id, v));
+    const price = Number(window.prompt('Sold price (₹)', m.price)); // replace with a proper sheet later
+    if (price > 0) run(api.setStatus(user, m.id, p.id, 'sold', price));
+  };
+  return (
+    <>
+      <Top user={user} title={m.name} back={back} />
+      <div className="scroll">
+        <button className="hero" aria-label={'View ' + m.name + ' photo'} style={{ backgroundImage: api.cover(m) }} onClick={() => setView({ title: m.name, ratio: m.ratio, image: api.cover(m) })} />
+        {m.photos && m.photos.length > 1 && (
+          <div className="strip">
+            {m.photos.map((p, i) => (
+              <button key={p.id} className="stripimg" aria-label={'View photo ' + (i + 1)} style={{ backgroundImage: api.photoBg(p) }} onClick={() => setView({ title: m.name, ratio: [p.w, p.h], image: api.photoBg(p) })} />
+            ))}
+          </div>
+        )}
+        <p className="sub">{m.category} · {m.size} <Tag tone="grey">{m.material}</Tag></p>
+        <p className="price">{rupees(m.price)}</p>
+        {api.SHOW_STOCK && (
+          <>
+            <div className="tags"><Tag tone="green">{c.in_stock} in stock</Tag><Tag tone="blue">{c.reserved} reserved</Tag><Tag tone="grey">{c.sold} sold</Tag></div>
+            <div className="row">
+              <strong>Pieces</strong>
+              <span>
+                <input className="num" type="number" min="1" max="50" value={n} onChange={(e) => setN(+e.target.value)} aria-label="Number of pieces to add" />{' '}
+                <button className="btn" onClick={() => run(api.addStock(user, m.id, n))}>+ Add stock</button>
+              </span>
+            </div>
+            {m.pieces.length === 0 && <p className="sub">No pieces yet. Use Add stock.</p>}
+            {m.pieces.map((p, i) => (
+              <div className="piece" key={p.id}>
+                <div>
+                  <div className="name">Piece {i + 1}</div>
+                  {m.material === 'Natural Marble' && (api.can.setMadeToOrder(user)
+                    ? <label className="sw"><input type="checkbox" role="switch" checked={p.madeToOrder} onChange={(e) => run(api.setMadeToOrder(user, m.id, p.id, e.target.checked))} />{tag(p)}</label>
+                    : p.madeToOrder && <p className="sub">{tag(p)}</p>)}
+                </div>
+                <select className={'status ' + p.status} aria-label={'Status of piece ' + (i + 1)} value={p.status} disabled={p.status === 'sold' && !api.can.changeSold(user)} onChange={(e) => change(p, e.target.value)}>
+                  <option value="in_stock">In stock</option>
+                  <option value="reserved">Reserved</option>
+                  <option value="sold">Sold</option>
+                </select>
+              </div>
+            ))}
+          </>
+        )}
+        {err && <p className="err" role="alert">{err}</p>}
+        {api.can.editModels(user) && (
+          <section className="panel form">
+            <p className="label" style={{ marginTop: 0 }}>Owner tools</p>
+            <label>Name<input className="field" value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} /></label>
+            <label>Category
+              <select className="field" value={edit.category} onChange={(e) => setEdit({ ...edit, category: e.target.value })}><option>Murti</option><option>Mandir</option></select>
+            </label>
+            <label>Size<input className="field" value={edit.size} onChange={(e) => setEdit({ ...edit, size: e.target.value })} /></label>
+            <label>Material
+              <select className="field" value={edit.material} onChange={(e) => setEdit({ ...edit, material: e.target.value })}><option>Natural Marble</option><option>Marble Dust</option></select>
+            </label>
+            <label>Selling price (₹)<input className="field" type="number" min="1" value={edit.price} onChange={(e) => setEdit({ ...edit, price: e.target.value })} /></label>
+            <span className="two" style={{ marginTop: 12 }}>
+              <button className="btn primary" style={{ flex: 1 }} onClick={() => run(api.updateModel(user, m.id, { ...edit, price: Number(edit.price) }))}>Save details</button>
+              <button className="btn" onClick={() => run(api.updateModel(user, m.id, { hidden: !m.hidden }))}>{m.hidden ? 'Show in list' : 'Hide from list'}</button>
+            </span>
+          </section>
+        )}
+      </div>
+      <div className="bar">
+        <button className="btn primary" style={{ flex: 1 }} onClick={() => share(m.id)}>Share</button>
+        <button className="btn" aria-pressed={picked} onClick={() => toggle(m.id)}>{picked ? 'Selected' : '+ Select'}</button>
+      </div>
+      {view && <Viewer v={view} close={() => setView(null)} />}
+    </>
+  );
+}
+
+function Basket({ user, ids, back, remove }) {
+  const [d, setD] = useState(null);
+  const [msg, setMsg] = useState('');
+  const [err, setErr] = useState('');
+  useEffect(() => {
+    if (!ids.length) { setD({ items: [], notReady: 0 }); setMsg(''); return; }
+    api.prepareShare(ids).then((r) => {
+      setD(r);
+      const lower = (t) => t.charAt(0).toLowerCase() + t.slice(1);
+      setMsg(
+        api.SHOW_STOCK
+          ? ['Hello! Pieces we discussed:', ...r.items.map((i) => `• ${i.name} ${i.size}: ${lower(i.label.text)}${i.label.tone === 'green' ? ' (' + rupees(i.price) + ')' : ''}`)].join('\n')
+          : ['Hello! Models we discussed:', ...r.items.map((i) => `• ${i.name} ${i.size} (${rupees(i.price)})`)].join('\n')
+      );
+    }, (e) => setErr(e.message));
+  }, [ids]);
+  const send = async () => {
+    api.logShare(user, ids);
+    const files = await api.shareFiles(ids);
+    if (files.length && navigator.canShare && navigator.canShare({ files })) return navigator.share({ files, text: msg }).catch(() => {});
+    if (navigator.share) return navigator.share({ text: msg }).catch(() => {});
+    window.open('https://wa.me/?text=' + encodeURIComponent(msg), '_blank'); // no share menu on this browser
+  };
+  return (
+    <>
+      <Top user={user} title="Share" />
+      <div className="scroll">
+        <p className="sub">{ids.length} items · {ids.length} of {MAX_IMAGES} images</p>
+        {err && <p className="err" role="alert">{err}</p>}
+        {api.SHOW_STOCK && d && d.notReady > 0 && <p className="banner" role="status">{d.notReady} of {d.items.length} items are not in ready stock. The message says which.</p>}
+        {d && d.items.length === 0 && <p className="empty">Nothing selected yet. Tap the circle on a model in {api.SHOW_STOCK ? 'Stock' : 'Gallery'} to add it here.</p>}
+        {d && d.items.map((i) => (
+          <div className="brow" key={i.id}>
+            <div className="mini" style={{ backgroundImage: i.bg }} />
+            <div><div className="name">{i.name}</div><p className="sub">{i.size}</p>{api.SHOW_STOCK ? <Tag tone={i.label.tone}>{i.label.text}</Tag> : <p className="sub">{rupees(i.price)}</p>}</div>
+            <button aria-label={'Remove ' + i.name} onClick={() => remove(i.id)}>✕</button>
+          </div>
+        ))}
+        <label className="label" htmlFor="msg">Message</label>
+        <textarea id="msg" className="msg" value={msg} onChange={(e) => setMsg(e.target.value)} />
+      </div>
+      <div className="bar"><button className="btn primary" style={{ flex: 1 }} onClick={send} disabled={!d || d.items.length === 0}>Send via WhatsApp</button></div>
+    </>
+  );
+}
+
+function NewModel({ user, back, done }) {
+  const [f, setF] = useState({ name: '', category: 'Murti', num: '', unit: 'ft', material: 'Natural Marble', price: '' });
+  const [photos, setPhotos] = useState([]);
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
+  const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
+  const pick = async (e) => {
+    const files = [...e.target.files];
+    e.target.value = '';
+    setBusy(true);
+    setErr('');
+    try {
+      const out = await Promise.all(files.map((x) => shrink(x)));
+      setPhotos((p) => [...p, ...out].slice(0, 12));
+    } catch {
+      setErr('A photo could not be read. Try another one.');
+    }
+    setBusy(false);
+  };
+  const save = () => {
+    if (!(Number(f.num) > 0)) return setErr('Enter the size');
+    setErr('');
+    api.createModel(user, { name: f.name, category: f.category, size: f.num + ' ' + f.unit, material: f.material, price: Number(f.price), photos })
+      .then((m) => done(m.id), (x) => setErr(x.message));
+  };
+  return (
+    <>
+      <Top user={user} title="New model" back={back} />
+      <div className="scroll form">
+        <label>Name<input className="field" value={f.name} onChange={set('name')} /></label>
+        <label>Category
+          <select className="field" value={f.category} onChange={set('category')}><option>Murti</option><option>Mandir</option></select>
+        </label>
+        <label>Size
+          <span className="two">
+            <input className="field" type="number" min="0" step="any" inputMode="decimal" value={f.num} onChange={set('num')} />
+            <select className="field" style={{ width: 96, flex: 'none' }} aria-label="Unit" value={f.unit} onChange={set('unit')}><option>ft</option><option>in</option></select>
+          </span>
+        </label>
+        <label>Material
+          <select className="field" value={f.material} onChange={set('material')}><option>Natural Marble</option><option>Marble Dust</option></select>
+        </label>
+        <label>Selling price (₹)<input className="field" type="number" min="0" inputMode="numeric" value={f.price} onChange={set('price')} /></label>
+        <span className="label">Photos ({photos.length}). The first one is the cover.</span>
+        <div className="shots">
+          {photos.map((p, i) => (
+            <div className="shot" key={p.url} style={{ backgroundImage: 'url("' + p.url + '")' }}>
+              <button aria-label={'Remove photo ' + (i + 1)} onClick={() => setPhotos(photos.filter((_, j) => j !== i))}>✕</button>
+            </div>
+          ))}
+        </div>
+        <label className="btn addphoto">+ Add photos<input className="vh" type="file" accept="image/*" multiple onChange={pick} /></label>
+        {busy && <p className="hint">Preparing photos…</p>}
+        {err && <p className="err" role="alert">{err}</p>}
+      </div>
+      <div className="bar"><button className="btn primary" style={{ flex: 1 }} onClick={save} disabled={busy}>Save model</button></div>
+    </>
+  );
+}
+
+function Nav({ tab, go, count }) {
+  const items = [
+    ['list', api.SHOW_STOCK ? 'Stock' : 'Gallery', 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z'],
+    ['basket', 'Share', 'M12 15V4M8 8l4-4 4 4M5 13v6h14v-6'],
+    ['menu', 'Menu', 'M4 7h16M4 12h16M4 17h16'],
+  ];
+  return (
+    <nav className="nav" aria-label="Main">
+      {items.map(([k, label, d]) => (
+        <button key={k} className={tab === k ? 'on' : ''} aria-current={tab === k ? 'page' : undefined} onClick={() => go(k)}>
+          <span className="ico">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg>
+            {k === 'basket' && count > 0 && <b className="badge">{count}</b>}
+          </span>
+          {label}
+        </button>
+      ))}
+    </nav>
+  );
+}
+
+export default function App() {
+  const [user, setUser] = useState(api.session.get());
+  const [scr, setScr] = useState({ name: 'list' });
+  const [sel, setSel] = useState([]);
+  const [ok, setOk] = useState(false);
+  useEffect(() => { api.ready.then(() => setOk(true)); }, []);
+  useEffect(() => {
+    const t = setInterval(() => { if (!api.session.get()) setUser(null); }, 60000);
+    return () => clearInterval(t);
+  }, []);
+  const toggle = (id) => setSel((s) => (s.includes(id) ? s.filter((x) => x !== id) : s.length >= MAX_IMAGES ? s : [...s, id]));
+  const logout = () => { api.logout(); setUser(null); setSel([]); setScr({ name: 'list' }); };
+  const home = () => setScr({ name: 'list' });
+  if (!ok) return null;
+  if (!user) return <div className="app"><Login onDone={setUser} /></div>;
+  const go = (name) => setScr({ name });
+  const tab = { list: 'list', basket: 'basket', menu: 'menu' }[scr.name];
+  return (
+    <div className="app">
+      {scr.name === 'list' && <List user={user} sel={sel} toggle={toggle} logout={logout} open={(id) => setScr({ name: 'model', id })} openBasket={() => go('basket')} newModel={() => go('new')} />}
+      {scr.name === 'new' && <NewModel user={user} back={home} done={(id) => setScr({ name: 'model', id })} />}
+      {scr.name === 'model' && <Model user={user} id={scr.id} back={home} sel={sel} toggle={toggle} share={(id) => { setSel([id]); go('basket'); }} />}
+      {scr.name === 'basket' && <Basket user={user} ids={sel} remove={toggle} />}
+      {scr.name === 'menu' && <Menu user={user} logout={logout} go={go} />}
+      {scr.name === 'log' && <LogScreen user={user} back={() => go('menu')} />}
+      {scr.name === 'users' && <UsersScreen user={user} back={() => go('menu')} />}
+      {tab && <Nav tab={tab} go={go} count={sel.length} />}
+    </div>
+  );
+}
