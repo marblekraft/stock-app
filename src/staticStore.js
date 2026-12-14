@@ -172,7 +172,8 @@ export function createStaticStore({
     if (!has(u, 'owner', 'admin')) throw new Error('Only the Owner or Admin can create models');
     if (!String(f.name || '').trim()) throw new Error('Enter a name');
     if (!String(f.size || '').trim()) throw new Error('Enter a size');
-    if (!(Number(f.price) > 0)) throw new Error('Enter a price');
+    const rawPrice = f.price === undefined || f.price === null || String(f.price).trim() === '' ? null : Number(f.price);
+    if (rawPrice !== null && !(rawPrice > 0)) throw new Error('Price must be greater than 0');
     if (!f.photos?.length) throw new Error('Add at least one photo');
     const photos = f.photos.map((p) => ({
       id: seq++,
@@ -187,7 +188,7 @@ export function createStaticStore({
       category: f.category,
       size: f.size.trim(),
       material: f.material,
-      price: Math.round(Number(f.price)),
+      price: rawPrice !== null ? Math.round(rawPrice) : null,
       pieces: [],
       photos,
       ratio: [photos[0].w, photos[0].h],
@@ -217,8 +218,9 @@ export function createStaticStore({
       }
     }
     if (f.price !== undefined) {
-      const nextPrice = Math.round(Number(f.price));
-      if (!(nextPrice > 0)) throw new Error('Enter a price');
+      const rawPrice = f.price === null || String(f.price).trim() === '' ? null : Number(f.price);
+      if (rawPrice !== null && !(rawPrice > 0)) throw new Error('Price must be greater than 0');
+      const nextPrice = rawPrice !== null ? Math.round(rawPrice) : null;
       if (nextPrice !== m.price) {
         note(u, 'update_model', { model: m.name, field: 'price', from: m.price, to: nextPrice });
         m.price = nextPrice;

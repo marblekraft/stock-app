@@ -74,6 +74,12 @@ h1{margin:0;font-size:26px;font-weight:600}
 .sel:disabled{opacity:.4}
 .icon{width:44px;height:44px;border-radius:12px;border:1px solid var(--line2);background:#fff;display:grid;place-items:center}
 .banner.ok{background:#dcfce7;color:#166534}
+.toast{position:absolute;left:16px;right:16px;bottom:calc(76px + env(safe-area-inset-bottom));z-index:20;padding:11px 14px;border-radius:12px;background:#1c1917;color:#fff;font-size:14px;font-weight:500;text-align:center;box-shadow:0 6px 20px rgba(0,0,0,.18);pointer-events:none}
+.toast.ok{background:#166534}
+.toast.err{background:#b91c1c}
+.loading{display:flex;align-items:center;justify-content:center;gap:8px;padding:32px 0;color:var(--muted);font-size:14px}
+.spin{width:16px;height:16px;border:2px solid var(--line2);border-top-color:var(--ink);border-radius:50%;animation:spin .7s linear infinite;flex:none}
+@keyframes spin{to{transform:rotate(360deg)}}
 .sheet{position:absolute;inset:0;z-index:6;background:#fff;display:flex;flex-direction:column;padding-top:env(safe-area-inset-top)}
 .stop{display:flex;align-items:center;justify-content:space-between;padding:16px 12px 12px 20px}
 .stop h1{font-size:22px}

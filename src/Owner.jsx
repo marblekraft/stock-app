@@ -117,19 +117,31 @@ export function LogScreen({ user, back }) {
 // ---------- Users and roles (Admin) ----------
 const blank = { name: '', username: '', pin: '', roles: ['sales'] };
 
-export function UsersScreen({ user, back }) {
+export function UsersScreen({ user, back, flash }) {
   const [list, setList] = useState([]);
   const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
   const [f, setF] = useState(blank);
   const [open, setOpen] = useState(false);
   const load = () => api.listUsers(user).then(setList, (e) => setErr(e.message));
   useEffect(() => { load(); }, []);
-  const run = (p) => { setErr(''); p.then(load, (e) => setErr(e.message)); };
+  const run = (p, doneMsg) => {
+    setErr('');
+    setBusy(true);
+    p.then(() => load().then(() => { if (doneMsg && flash) flash(doneMsg); }), (e) => setErr(e.message)).finally(() => setBusy(false));
+  };
   const flip = (roles, r) => (roles.includes(r) ? roles.filter((y) => y !== r) : [...roles, r]);
-  const add = () => api.addUser(user, f).then(() => { setF(blank); setOpen(false); setErr(''); load(); }, (e) => setErr(e.message));
+  const add = () => {
+    setErr('');
+    setBusy(true);
+    api.addUser(user, f).then(
+      () => { setF(blank); setOpen(false); load(); if (flash) flash('User added'); },
+      (e) => setErr(e.message)
+    ).finally(() => setBusy(false));
+  };
   const reset = (x) => {
     const pin = window.prompt('New 6-digit PIN for ' + x.name); // replace with a proper sheet later
-    if (pin) run(api.resetPin(user, x.username, pin));
+    if (pin) run(api.resetPin(user, x.username, pin), 'PIN reset');
   };
   return (
     <>
@@ -146,7 +158,7 @@ export function UsersScreen({ user, back }) {
                 <label key={r} className="chk"><input type="checkbox" checked={f.roles.includes(r)} onChange={() => setF({ ...f, roles: flip(f.roles, r) })} />{cap(r)}</label>
               ))}
             </div>
-            <button className="btn primary" style={{ width: '100%' }} onClick={add}>Save user</button>
+            <button className="btn primary" style={{ width: '100%' }} disabled={busy} onClick={add}>{busy ? 'Saving…' : 'Save user'}</button>
           </section>
         )}
         {list.map((x) => (
@@ -157,12 +169,12 @@ export function UsersScreen({ user, back }) {
             </div>
             <div className="roles">
               {ROLES.map((r) => (
-                <label key={r} className="chk"><input type="checkbox" checked={x.roles.includes(r)} onChange={() => run(api.setRoles(user, x.username, flip(x.roles, r)))} />{cap(r)}</label>
+                <label key={r} className="chk"><input type="checkbox" disabled={busy} checked={x.roles.includes(r)} onChange={() => run(api.setRoles(user, x.username, flip(x.roles, r)), 'Roles updated')} />{cap(r)}</label>
               ))}
             </div>
             <span className="two">
-              <button className="btn" onClick={() => reset(x)}>Reset PIN</button>
-              <button className="btn" onClick={() => run(api.setActive(user, x.username, x.active === false))}>{x.active === false ? 'Enable' : 'Disable'}</button>
+              <button className="btn" disabled={busy} onClick={() => reset(x)}>Reset PIN</button>
+              <button className="btn" disabled={busy} onClick={() => run(api.setActive(user, x.username, x.active === false), x.active === false ? 'User enabled' : 'User disabled')}>{x.active === false ? 'Enable' : 'Disable'}</button>
             </span>
           </section>
         ))}

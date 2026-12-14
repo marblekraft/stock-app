@@ -210,7 +210,9 @@ export const createModel = STATIC_MODE
       fd.append('category', f.category || 'Murti');
       fd.append('size', f.size || '');
       fd.append('material', f.material || 'Natural Marble');
-      fd.append('price', String(f.price || 0));
+      if (f.price !== null && f.price !== undefined && String(f.price).trim() !== '') {
+        fd.append('price', String(f.price));
+      }
       fd.append('photoDims', JSON.stringify((f.photos || []).map((p) => ({ w: p.w, h: p.h }))));
       (f.photos || []).forEach((p, idx) => fd.append('photos', p.blob, `photo-${idx}.jpg`));
       return request('/api/models', { method: 'POST', body: fd });
@@ -225,6 +227,7 @@ export const shareFiles = STATIC_MODE
       for (const m of models) {
         if (!m.photos?.length) continue;
         const res = await fetch(m.photos[0].url);
+        if (!res.ok) continue;
         const blob = await res.blob();
         out.push(new File([blob], `${m.name}.jpg`, { type: blob.type || 'image/jpeg' }));
       }

@@ -158,7 +158,8 @@ router.post('/models', requireAuth, requireOwnerOrAdmin, upload.array('photos', 
     const category = String(req.body?.category || 'Murti');
     const size = String(req.body?.size || '').trim();
     const material = String(req.body?.material || 'Natural Marble');
-    const price = Number(req.body?.price);
+    const rawPrice = req.body?.price;
+    const price = rawPrice === undefined || rawPrice === null || String(rawPrice).trim() === '' ? null : Number(rawPrice);
     let dims = [];
     try { dims = JSON.parse(req.body?.photoDims || '[]'); } catch { return res.status(400).json({ error: 'Invalid photo sizes' }); }
     const files = req.files || [];
@@ -167,7 +168,7 @@ router.post('/models', requireAuth, requireOwnerOrAdmin, upload.array('photos', 
     if (!['Murti', 'Mandir'].includes(category)) return res.status(400).json({ error: 'Category must be Murti or Mandir' });
     if (!['Natural Marble', 'Marble Dust'].includes(material)) return res.status(400).json({ error: 'Material must be Natural Marble or Marble Dust' });
     if (!size) return res.status(400).json({ error: 'Enter a size' });
-    if (!(price > 0)) return res.status(400).json({ error: 'Enter a price' });
+    if (price !== null && !(price > 0)) return res.status(400).json({ error: 'Price must be greater than 0' });
     if (!files.length) return res.status(400).json({ error: 'Add at least one photo' });
     const kinds = files.map((f) => pictureType(f.buffer));
     if (kinds.some((k) => !k)) return res.status(400).json({ error: 'Only JPEG, PNG or WebP pictures are accepted' });
@@ -186,7 +187,7 @@ router.post('/models', requireAuth, requireOwnerOrAdmin, upload.array('photos', 
         `INSERT INTO models (name, category, size, material, price, ratio_w, ratio_h, created_by)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
          RETURNING id`,
-        [name, category, size, material, Math.round(price), rw, rh, req.user.id]
+        [name, category, size, material, price !== null ? Math.round(price) : null, rw, rh, req.user.id]
       );
       const modelId = rows[0].id;
       for (let i = 0; i < files.length; i++) {
@@ -255,19 +256,22 @@ router.patch('/models/:id', requireAuth, requireOwnerOrAdmin, async (req, res, n
       }
 
       if (price !== undefined) {
-        const nextPrice = Number(price);
-        if (!(nextPrice > 0)) {
-          const err = new Error('Enter a price');
+        const nextPrice = price === null || String(price).trim() === '' ? null : Number(price);
+        if (nextPrice !== null && !(nextPrice > 0)) {
+          const err = new Error('Price must be greater than 0');
           err.status = 400;
           throw err;
         }
-        await client.query('UPDATE models SET price = $1, updated_at = NOW() WHERE id = $2', [Math.round(nextPrice), modelId]);
-        await recordActivity(client, req.user, 'update_model', {
-          model: m.name,
-          field: 'price',
-          from: m.price,
-          to: Math.round(nextPrice),
-        });
+        const rounded = nextPrice !== null ? Math.round(nextPrice) : null;
+        if (rounded !== m.price) {
+          await client.query('UPDATE models SET price = $1, updated_at = NOW() WHERE id = $2', [rounded, modelId]);
+          await recordActivity(client, req.user, 'update_model', {
+            model: m.name,
+            field: 'price',
+            from: m.price,
+            to: rounded,
+          });
+        }
       }
 
       if (hidden !== undefined) {

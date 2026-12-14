@@ -23,7 +23,7 @@ CREATE TABLE IF NOT EXISTS models (
   category TEXT NOT NULL CHECK (category IN ('Murti', 'Mandir')),
   size TEXT NOT NULL,
   material TEXT NOT NULL CHECK (material IN ('Natural Marble', 'Marble Dust')),
-  price INTEGER NOT NULL CHECK (price > 0),
+  price INTEGER CHECK (price IS NULL OR price > 0),
   ratio_w INTEGER NOT NULL DEFAULT 3,
   ratio_h INTEGER NOT NULL DEFAULT 4,
   hidden BOOLEAN NOT NULL DEFAULT FALSE,
@@ -32,6 +32,9 @@ CREATE TABLE IF NOT EXISTS models (
 );
 
 ALTER TABLE models ADD COLUMN IF NOT EXISTS hidden BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE models ALTER COLUMN price DROP NOT NULL;
+ALTER TABLE models DROP CONSTRAINT IF EXISTS models_price_check;
+ALTER TABLE models ADD CONSTRAINT models_price_check CHECK (price IS NULL OR price > 0);
 
 CREATE TABLE IF NOT EXISTS model_photos (
   id SERIAL PRIMARY KEY,

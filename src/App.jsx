@@ -7,7 +7,7 @@ import { Menu, LogScreen, UsersScreen } from './Owner';
 const CATS = ['All', 'Murti', 'Mandir'];
 const AVAIL = [['in_stock', 'In stock'], ['past', 'Past work']];
 const MAX_IMAGES = 10;
-const rupees = (n) => '₹ ' + n.toLocaleString('en-IN');
+const rupees = (n) => (n > 0 ? '₹ ' + n.toLocaleString('en-IN') : '');
 const Tag = ({ tone, children }) => <span className={'tag ' + tone}>{children}</span>;
 const stateTag = (c) => (c.in_stock ? ['green', c.in_stock + ' in stock'] : c.reserved ? ['blue', c.reserved + ' reserved'] : ['grey', 'Past work']);
 
@@ -35,28 +35,34 @@ function Login({ onDone }) {
   const [u, setU] = useState('');
   const [pin, setPin] = useState('');
   const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
   const submit = (e) => {
     e.preventDefault();
+    setErr('');
+    setBusy(true);
     const call = setup ? api.setupOwner({ name, username: u, pin }) : api.login(u, pin);
-    call.then(onDone, (x) => setErr(x.message));
+    call.then(
+      (user) => onDone(user, setup),
+      (x) => { setErr(x.message); setBusy(false); }
+    );
   };
   return (
     <form className="login" onSubmit={submit}>
       <h1>{setup ? 'Create Owner Account' : 'Sign in'}</h1>
       {setup && (
         <label>Name
-          <input className="field" value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" />
+          <input className="field" value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" disabled={busy} />
         </label>
       )}
       <label>Username
-        <input className="field" value={u} onChange={(e) => setU(e.target.value)} autoCapitalize="none" autoComplete="username" />
+        <input className="field" value={u} onChange={(e) => setU(e.target.value)} autoCapitalize="none" autoComplete="username" disabled={busy} />
       </label>
       <label>6-digit PIN
-        <input className="field" type="password" inputMode="numeric" maxLength={6} value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))} autoComplete={setup ? 'new-password' : 'current-password'} />
+        <input className="field" type="password" inputMode="numeric" maxLength={6} value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))} autoComplete={setup ? 'new-password' : 'current-password'} disabled={busy} />
       </label>
       {err && <p className="err" role="alert">{err}</p>}
-      <button className="btn primary" disabled={(setup && !name.trim()) || !u.trim() || pin.length !== 6}>
-        {setup ? 'Create Owner Account' : 'Sign in'}
+      <button className="btn primary" disabled={busy || (setup && !name.trim()) || !u.trim() || pin.length !== 6}>
+        {busy ? (setup ? 'Creating account…' : 'Signing in…') : (setup ? 'Create Owner Account' : 'Sign in')}
       </button>
     </form>
   );
@@ -173,6 +179,7 @@ function List({ user, sel, toggle, open, openBasket, logout, newModel }) {
           </div>
         )}
         {note && <p className="banner ok" role="status">{note}</p>}
+        {!items && <div className="loading" role="status"><span className="spin" aria-hidden="true" />Loading models…</div>}
         {items && (
           <>
             <div className="grid">
@@ -227,26 +234,34 @@ function List({ user, sel, toggle, open, openBasket, logout, newModel }) {
   );
 }
 
-function Model({ user, id, back, sel, toggle, share }) {
+function Model({ user, id, back, sel, toggle, share, flash }) {
   const [m, setM] = useState(null);
   const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
   const [n, setN] = useState(1);
   const [view, setView] = useState(null);
   const [edit, setEdit] = useState({ name: '', category: 'Murti', size: '', material: 'Natural Marble', price: '' });
   const load = () => api.getModel(id).then((x) => {
     setM({ ...x, pieces: [...x.pieces] });
-    setEdit({ name: x.name, category: x.category, size: x.size, material: x.material, price: String(x.price) });
+    setEdit({ name: x.name, category: x.category, size: x.size, material: x.material, price: x.price > 0 ? String(x.price) : '' });
   });
   useEffect(() => { load(); }, [id]);
-  const run = (p) => { setErr(''); p.then(load, (e) => setErr(e.message)); };
-  if (!m) return null;
+  const run = (p, doneMsg) => {
+    setErr('');
+    setBusy(true);
+    p.then(
+      () => load().then(() => { if (doneMsg) flash(doneMsg); }),
+      (e) => setErr(e.message)
+    ).finally(() => setBusy(false));
+  };
+  if (!m) return (<><Top user={user} title="Loading…" back={back} /><div className="loading" role="status"><span className="spin" aria-hidden="true" />Loading model…</div></>);
   const c = api.counts(m);
   const picked = sel.includes(m.id);
   const tag = (p) => (p.status === 'in_stock' ? 'Customisable' : 'Can be recreated');
   const change = (p, v) => {
-    if (v !== 'sold') return run(api.setStatus(user, m.id, p.id, v));
-    const price = Number(window.prompt('Sold price (₹)', m.price)); // replace with a proper sheet later
-    if (price > 0) run(api.setStatus(user, m.id, p.id, 'sold', price));
+    if (v !== 'sold') return run(api.setStatus(user, m.id, p.id, v), 'Status updated');
+    const price = Number(window.prompt('Sold price (₹)', m.price || '')); // replace with a proper sheet later
+    if (price > 0) run(api.setStatus(user, m.id, p.id, 'sold', price), 'Marked as sold');
   };
   return (
     <>
@@ -261,7 +276,7 @@ function Model({ user, id, back, sel, toggle, share }) {
           </div>
         )}
         <p className="sub">{m.category} · {m.size} <Tag tone="grey">{m.material}</Tag></p>
-        <p className="price">{rupees(m.price)}</p>
+        {m.price > 0 && <p className="price">{rupees(m.price)}</p>}
         {api.SHOW_STOCK && (
           <>
             <div className="tags"><Tag tone="green">{c.in_stock} in stock</Tag><Tag tone="blue">{c.reserved} reserved</Tag><Tag tone="grey">{c.sold} sold</Tag></div>
@@ -269,7 +284,7 @@ function Model({ user, id, back, sel, toggle, share }) {
               <strong>Pieces</strong>
               <span>
                 <input className="num" type="number" min="1" max="50" value={n} onChange={(e) => setN(+e.target.value)} aria-label="Number of pieces to add" />{' '}
-                <button className="btn" onClick={() => run(api.addStock(user, m.id, n))}>+ Add stock</button>
+                <button className="btn" disabled={busy} onClick={() => run(api.addStock(user, m.id, n), `Added ${n} ${n === 1 ? 'piece' : 'pieces'}`)}>+ Add stock</button>
               </span>
             </div>
             {m.pieces.length === 0 && <p className="sub">No pieces yet. Use Add stock.</p>}
@@ -278,10 +293,10 @@ function Model({ user, id, back, sel, toggle, share }) {
                 <div>
                   <div className="name">Piece {i + 1}</div>
                   {m.material === 'Natural Marble' && (api.can.setMadeToOrder(user)
-                    ? <label className="sw"><input type="checkbox" role="switch" checked={p.madeToOrder} onChange={(e) => run(api.setMadeToOrder(user, m.id, p.id, e.target.checked))} />{tag(p)}</label>
+                    ? <label className="sw"><input type="checkbox" role="switch" checked={p.madeToOrder} disabled={busy} onChange={(e) => run(api.setMadeToOrder(user, m.id, p.id, e.target.checked), 'Updated')} />{tag(p)}</label>
                     : p.madeToOrder && <p className="sub">{tag(p)}</p>)}
                 </div>
-                <select className={'status ' + p.status} aria-label={'Status of piece ' + (i + 1)} value={p.status} disabled={p.status === 'sold' && !api.can.changeSold(user)} onChange={(e) => change(p, e.target.value)}>
+                <select className={'status ' + p.status} aria-label={'Status of piece ' + (i + 1)} value={p.status} disabled={busy || (p.status === 'sold' && !api.can.changeSold(user))} onChange={(e) => change(p, e.target.value)}>
                   <option value="in_stock">In stock</option>
                   <option value="reserved">Reserved</option>
                   <option value="sold">Sold</option>
@@ -294,18 +309,37 @@ function Model({ user, id, back, sel, toggle, share }) {
         {api.can.editModels(user) && (
           <section className="panel form">
             <p className="label" style={{ marginTop: 0 }}>Owner tools</p>
-            <label>Name<input className="field" value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} /></label>
+            <label>Name<input className="field" value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} disabled={busy} /></label>
             <label>Category
-              <select className="field" value={edit.category} onChange={(e) => setEdit({ ...edit, category: e.target.value })}><option>Murti</option><option>Mandir</option></select>
+              <select className="field" value={edit.category} onChange={(e) => setEdit({ ...edit, category: e.target.value })} disabled={busy}><option>Murti</option><option>Mandir</option></select>
             </label>
-            <label>Size<input className="field" value={edit.size} onChange={(e) => setEdit({ ...edit, size: e.target.value })} /></label>
+            <label>Size<input className="field" value={edit.size} onChange={(e) => setEdit({ ...edit, size: e.target.value })} disabled={busy} /></label>
             <label>Material
-              <select className="field" value={edit.material} onChange={(e) => setEdit({ ...edit, material: e.target.value })}><option>Natural Marble</option><option>Marble Dust</option></select>
+              <select className="field" value={edit.material} onChange={(e) => setEdit({ ...edit, material: e.target.value })} disabled={busy}><option>Natural Marble</option><option>Marble Dust</option></select>
             </label>
-            <label>Selling price (₹)<input className="field" type="number" min="1" value={edit.price} onChange={(e) => setEdit({ ...edit, price: e.target.value })} /></label>
+            <label>Selling price (₹, optional)<input className="field" type="number" min="1" placeholder="Optional" value={edit.price} onChange={(e) => setEdit({ ...edit, price: e.target.value })} disabled={busy} /></label>
             <span className="two" style={{ marginTop: 12 }}>
-              <button className="btn primary" style={{ flex: 1 }} onClick={() => run(api.updateModel(user, m.id, { ...edit, price: Number(edit.price) }))}>Save details</button>
-              <button className="btn" onClick={() => run(api.updateModel(user, m.id, { hidden: !m.hidden }))}>{m.hidden ? 'Show in list' : 'Hide from list'}</button>
+              <button
+                className="btn primary"
+                style={{ flex: 1 }}
+                disabled={busy}
+                onClick={() => run(
+                  api.updateModel(user, m.id, { ...edit, price: edit.price.trim() === '' ? null : Number(edit.price) }),
+                  'Model details saved'
+                )}
+              >
+                {busy ? 'Saving…' : 'Save details'}
+              </button>
+              <button
+                className="btn"
+                disabled={busy}
+                onClick={() => run(
+                  api.updateModel(user, m.id, { hidden: !m.hidden }),
+                  m.hidden ? 'Model shown in list' : 'Model hidden from list'
+                )}
+              >
+                {m.hidden ? 'Show in list' : 'Hide from list'}
+              </button>
             </span>
           </section>
         )}
@@ -321,26 +355,36 @@ function Model({ user, id, back, sel, toggle, share }) {
 
 function Basket({ user, ids, back, remove }) {
   const [d, setD] = useState(null);
+  const [files, setFiles] = useState([]);
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
   useEffect(() => {
+    let active = true;
+    setFiles([]);
     if (!ids.length) { setD({ items: [], notReady: 0 }); setMsg(''); return; }
     api.prepareShare(ids).then((r) => {
+      if (!active) return;
       setD(r);
       const lower = (t) => t.charAt(0).toLowerCase() + t.slice(1);
       setMsg(
         api.SHOW_STOCK
-          ? ['Hello! Pieces we discussed:', ...r.items.map((i) => `• ${i.name} ${i.size}: ${lower(i.label.text)}${i.label.tone === 'green' ? ' (' + rupees(i.price) + ')' : ''}`)].join('\n')
-          : ['Hello! Models we discussed:', ...r.items.map((i) => `• ${i.name} ${i.size} (${rupees(i.price)})`)].join('\n')
+          ? ['Hello! Pieces we discussed:', ...r.items.map((i) => `• ${i.name} ${i.size}: ${lower(i.label.text)}${i.label.tone === 'green' && i.price > 0 ? ' (' + rupees(i.price) + ')' : ''}`)].join('\n')
+          : ['Hello! Models we discussed:', ...r.items.map((i) => `• ${i.name} ${i.size}${i.price > 0 ? ' (' + rupees(i.price) + ')' : ''}`)].join('\n')
       );
-    }, (e) => setErr(e.message));
+    }, (e) => { if (active) setErr(e.message); });
+    api.shareFiles(ids).then((f) => { if (active) setFiles(f); }).catch(() => {});
+    return () => { active = false; };
   }, [ids]);
-  const send = async () => {
+  const send = () => {
     api.logShare(user, ids);
-    const files = await api.shareFiles(ids);
-    if (files.length && navigator.canShare && navigator.canShare({ files })) return navigator.share({ files, text: msg }).catch(() => {});
-    if (navigator.share) return navigator.share({ text: msg }).catch(() => {});
-    window.open('https://wa.me/?text=' + encodeURIComponent(msg), '_blank'); // no share menu on this browser
+    const openWa = () => window.open('https://wa.me/?text=' + encodeURIComponent(msg), '_blank');
+    if (files.length && navigator.canShare && navigator.canShare({ files })) {
+      return navigator.share({ files, text: msg }).catch((e) => { if (e?.name !== 'AbortError') openWa(); });
+    }
+    if (navigator.share) {
+      return navigator.share({ text: msg }).catch((e) => { if (e?.name !== 'AbortError') openWa(); });
+    }
+    openWa();
   };
   return (
     <>
@@ -348,12 +392,13 @@ function Basket({ user, ids, back, remove }) {
       <div className="scroll">
         <p className="sub">{ids.length} items · {ids.length} of {MAX_IMAGES} images</p>
         {err && <p className="err" role="alert">{err}</p>}
+        {!d && ids.length > 0 && <div className="loading" role="status"><span className="spin" aria-hidden="true" />Loading selected models…</div>}
         {api.SHOW_STOCK && d && d.notReady > 0 && <p className="banner" role="status">{d.notReady} of {d.items.length} items are not in ready stock. The message says which.</p>}
         {d && d.items.length === 0 && <p className="empty">Nothing selected yet. Tap the circle on a model in {api.SHOW_STOCK ? 'Stock' : 'Gallery'} to add it here.</p>}
         {d && d.items.map((i) => (
           <div className="brow" key={i.id}>
             <div className="mini" style={{ backgroundImage: i.bg }} />
-            <div><div className="name">{i.name}</div><p className="sub">{i.size}</p>{api.SHOW_STOCK ? <Tag tone={i.label.tone}>{i.label.text}</Tag> : <p className="sub">{rupees(i.price)}</p>}</div>
+            <div><div className="name">{i.name}</div><p className="sub">{i.size}</p>{api.SHOW_STOCK ? <Tag tone={i.label.tone}>{i.label.text}</Tag> : (i.price > 0 && <p className="sub">{rupees(i.price)}</p>)}</div>
             <button aria-label={'Remove ' + i.name} onClick={() => remove(i.id)}>✕</button>
           </div>
         ))}
@@ -370,6 +415,7 @@ function NewModel({ user, back, done }) {
   const [photos, setPhotos] = useState([]);
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
+  const [saving, setSaving] = useState(false);
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
   const pick = async (e) => {
     const files = [...e.target.files];
@@ -387,40 +433,42 @@ function NewModel({ user, back, done }) {
   const save = () => {
     if (!(Number(f.num) > 0)) return setErr('Enter the size');
     setErr('');
-    api.createModel(user, { name: f.name, category: f.category, size: f.num + ' ' + f.unit, material: f.material, price: Number(f.price), photos })
-      .then((m) => done(m.id), (x) => setErr(x.message));
+    setSaving(true);
+    const price = f.price.trim() === '' ? null : Number(f.price);
+    api.createModel(user, { name: f.name, category: f.category, size: f.num + ' ' + f.unit, material: f.material, price, photos })
+      .then((m) => done(m.id, m.name), (x) => { setErr(x.message); setSaving(false); });
   };
   return (
     <>
       <Top user={user} title="New model" back={back} />
       <div className="scroll form">
-        <label>Name<input className="field" value={f.name} onChange={set('name')} /></label>
+        <label>Name<input className="field" value={f.name} onChange={set('name')} disabled={saving} /></label>
         <label>Category
-          <select className="field" value={f.category} onChange={set('category')}><option>Murti</option><option>Mandir</option></select>
+          <select className="field" value={f.category} onChange={set('category')} disabled={saving}><option>Murti</option><option>Mandir</option></select>
         </label>
         <label>Size
           <span className="two">
-            <input className="field" type="number" min="0" step="any" inputMode="decimal" value={f.num} onChange={set('num')} />
-            <select className="field" style={{ width: 96, flex: 'none' }} aria-label="Unit" value={f.unit} onChange={set('unit')}><option>ft</option><option>in</option></select>
+            <input className="field" type="number" min="0" step="any" inputMode="decimal" value={f.num} onChange={set('num')} disabled={saving} />
+            <select className="field" style={{ width: 96, flex: 'none' }} aria-label="Unit" value={f.unit} onChange={set('unit')} disabled={saving}><option>ft</option><option>in</option></select>
           </span>
         </label>
         <label>Material
-          <select className="field" value={f.material} onChange={set('material')}><option>Natural Marble</option><option>Marble Dust</option></select>
+          <select className="field" value={f.material} onChange={set('material')} disabled={saving}><option>Natural Marble</option><option>Marble Dust</option></select>
         </label>
-        <label>Selling price (₹)<input className="field" type="number" min="0" inputMode="numeric" value={f.price} onChange={set('price')} /></label>
+        <label>Selling price (₹, optional)<input className="field" type="number" min="0" inputMode="numeric" placeholder="Optional" value={f.price} onChange={set('price')} disabled={saving} /></label>
         <span className="label">Photos ({photos.length}). The first one is the cover.</span>
         <div className="shots">
           {photos.map((p, i) => (
             <div className="shot" key={p.url} style={{ backgroundImage: 'url("' + p.url + '")' }}>
-              <button aria-label={'Remove photo ' + (i + 1)} onClick={() => setPhotos(photos.filter((_, j) => j !== i))}>✕</button>
+              <button aria-label={'Remove photo ' + (i + 1)} disabled={saving} onClick={() => setPhotos(photos.filter((_, j) => j !== i))}>✕</button>
             </div>
           ))}
         </div>
-        <label className="btn addphoto">+ Add photos<input className="vh" type="file" accept="image/*" multiple onChange={pick} /></label>
+        <label className="btn addphoto">+ Add photos<input className="vh" type="file" accept="image/*" multiple disabled={saving} onChange={pick} /></label>
         {busy && <p className="hint">Preparing photos…</p>}
         {err && <p className="err" role="alert">{err}</p>}
       </div>
-      <div className="bar"><button className="btn primary" style={{ flex: 1 }} onClick={save} disabled={busy}>Save model</button></div>
+      <div className="bar"><button className="btn primary" style={{ flex: 1 }} onClick={save} disabled={busy || saving}>{saving ? 'Saving model…' : 'Save model'}</button></div>
     </>
   );
 }
@@ -451,27 +499,41 @@ export default function App() {
   const [scr, setScr] = useState({ name: 'list' });
   const [sel, setSel] = useState([]);
   const [ok, setOk] = useState(false);
+  const [toast, setToast] = useState(null);
+  const toastTimer = useRef(null);
+  const flash = (text, tone = 'ok') => {
+    clearTimeout(toastTimer.current);
+    setToast({ text, tone });
+    toastTimer.current = setTimeout(() => setToast(null), 2800);
+  };
   useEffect(() => { api.ready.then(() => setOk(true)); }, []);
   useEffect(() => {
     const t = setInterval(() => { if (!api.session.get()) setUser(null); }, 60000);
     return () => clearInterval(t);
   }, []);
   const toggle = (id) => setSel((s) => (s.includes(id) ? s.filter((x) => x !== id) : s.length >= MAX_IMAGES ? s : [...s, id]));
-  const logout = () => { api.logout(); setUser(null); setSel([]); setScr({ name: 'list' }); };
+  const onLogin = (u, wasSetup) => { setUser(u); flash(wasSetup ? `Owner account created for ${u.name}` : `Signed in as ${u.name}`); };
+  const logout = () => { api.logout(); setUser(null); setSel([]); setScr({ name: 'list' }); flash('Signed out'); };
   const home = () => setScr({ name: 'list' });
-  if (!ok) return null;
-  if (!user) return <div className="app"><Login onDone={setUser} /></div>;
+  if (!ok) return <div className="app"><div className="loading" role="status"><span className="spin" aria-hidden="true" />Loading…</div></div>;
+  if (!user) return (
+    <div className="app">
+      <Login onDone={onLogin} />
+      {toast && <div className={'toast ' + toast.tone} role="status">{toast.text}</div>}
+    </div>
+  );
   const go = (name) => setScr({ name });
   const tab = { list: 'list', basket: 'basket', menu: 'menu' }[scr.name];
   return (
     <div className="app">
       {scr.name === 'list' && <List user={user} sel={sel} toggle={toggle} logout={logout} open={(id) => setScr({ name: 'model', id })} openBasket={() => go('basket')} newModel={() => go('new')} />}
-      {scr.name === 'new' && <NewModel user={user} back={home} done={(id) => setScr({ name: 'model', id })} />}
-      {scr.name === 'model' && <Model user={user} id={scr.id} back={home} sel={sel} toggle={toggle} share={(id) => { setSel([id]); go('basket'); }} />}
+      {scr.name === 'new' && <NewModel user={user} back={home} done={(id, name) => { setScr({ name: 'model', id }); flash(`Model "${name}" created`); }} />}
+      {scr.name === 'model' && <Model user={user} id={scr.id} back={home} sel={sel} toggle={toggle} flash={flash} share={(id) => { setSel([id]); go('basket'); }} />}
       {scr.name === 'basket' && <Basket user={user} ids={sel} remove={toggle} />}
       {scr.name === 'menu' && <Menu user={user} logout={logout} go={go} />}
       {scr.name === 'log' && <LogScreen user={user} back={() => go('menu')} />}
-      {scr.name === 'users' && <UsersScreen user={user} back={() => go('menu')} />}
+      {scr.name === 'users' && <UsersScreen user={user} back={() => go('menu')} flash={flash} />}
+      {toast && <div className={'toast ' + toast.tone} role="status">{toast.text}</div>}
       {tab && <Nav tab={tab} go={go} count={sel.length} />}
     </div>
   );
