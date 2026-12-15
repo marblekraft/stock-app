@@ -294,6 +294,94 @@ router.patch('/models/:id', requireAuth, requireOwnerOrAdmin, async (req, res, n
   }
 });
 
+router.post('/models/:id/photos', requireAuth, requireOwnerOrAdmin, upload.array('photos', 12), async (req, res, next) => {
+  try {
+    const modelId = Number(req.params.id);
+    const files = req.files || [];
+    let dims = [];
+    try { dims = JSON.parse(req.body?.photoDims || '[]'); } catch { return res.status(400).json({ error: 'Invalid photo sizes' }); }
+    if (!files.length) return res.status(400).json({ error: 'Add at least one photo' });
+    const kinds = files.map((f) => pictureType(f.buffer));
+    if (kinds.some((k) => !k)) return res.status(400).json({ error: 'Only JPEG, PNG or WebP pictures are accepted' });
+    let previews;
+    try {
+      previews = await Promise.all(files.map((f) => makePreview(f.buffer)));
+    } catch {
+      return res.status(400).json({ error: 'A picture could not be read' });
+    }
+
+    await withTransaction(async (client) => {
+      const mRes = await client.query('SELECT id, name FROM models WHERE id = $1', [modelId]);
+      if (!mRes.rows.length) {
+        const err = new Error('Model not found');
+        err.status = 404;
+        throw err;
+      }
+      const existing = await client.query('SELECT COUNT(*)::int AS cnt, COALESCE(MAX(sort_order), -1)::int AS max_ord FROM model_photos WHERE model_id = $1', [modelId]);
+      const slots = 12 - existing.rows[0].cnt;
+      if (slots <= 0) {
+        const err = new Error('Maximum 12 photos per model');
+        err.status = 400;
+        throw err;
+      }
+      const toAdd = files.slice(0, slots);
+      let ord = existing.rows[0].max_ord + 1;
+      for (let i = 0; i < toAdd.length; i++) {
+        const w = Number(dims[i]?.w) || 3;
+        const h = Number(dims[i]?.h) || 4;
+        await client.query(
+          `INSERT INTO model_photos (model_id, sort_order, w, h, mime_type, data, preview)
+           VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+          [modelId, ord++, w, h, kinds[i], toAdd[i].buffer, previews[i]]
+        );
+      }
+      if (existing.rows[0].cnt === 0) {
+        await client.query('UPDATE models SET ratio_w = $1, ratio_h = $2, updated_at = NOW() WHERE id = $3', [Number(dims[0]?.w) || 3, Number(dims[0]?.h) || 4, modelId]);
+      }
+      await recordActivity(client, req.user, 'update_model', { model: mRes.rows[0].name, field: 'photo_added', from: existing.rows[0].cnt, to: existing.rows[0].cnt + toAdd.length });
+    });
+
+    const { rows } = await query('SELECT * FROM models WHERE id = $1', [modelId]);
+    const [model] = await hydrateModels(rows);
+    res.json(model);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete('/models/:id/photos/:photoId', requireAuth, requireOwnerOrAdmin, async (req, res, next) => {
+  try {
+    const modelId = Number(req.params.id);
+    const photoId = Number(req.params.photoId);
+
+    await withTransaction(async (client) => {
+      const mRes = await client.query('SELECT id, name FROM models WHERE id = $1', [modelId]);
+      if (!mRes.rows.length) {
+        const err = new Error('Model not found');
+        err.status = 404;
+        throw err;
+      }
+      const del = await client.query('DELETE FROM model_photos WHERE id = $1 AND model_id = $2 RETURNING id', [photoId, modelId]);
+      if (!del.rows.length) {
+        const err = new Error('Photo not found');
+        err.status = 404;
+        throw err;
+      }
+      const first = await client.query('SELECT w, h FROM model_photos WHERE model_id = $1 ORDER BY sort_order ASC, id ASC LIMIT 1', [modelId]);
+      if (first.rows.length) {
+        await client.query('UPDATE models SET ratio_w = $1, ratio_h = $2, updated_at = NOW() WHERE id = $3', [first.rows[0].w, first.rows[0].h, modelId]);
+      }
+      await recordActivity(client, req.user, 'update_model', { model: mRes.rows[0].name, field: 'photo_removed', from: photoId, to: null });
+    });
+
+    const { rows } = await query('SELECT * FROM models WHERE id = $1', [modelId]);
+    const [model] = await hydrateModels(rows);
+    res.json(model);
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.post('/models/:id/pieces', requireAuth, async (req, res, next) => {
   try {
     const modelId = Number(req.params.id);
@@ -311,6 +399,94 @@ router.post('/models/:id/pieces', requireAuth, async (req, res, next) => {
         await client.query('INSERT INTO pieces (model_id, status, made_to_order, added_by) VALUES ($1, $2, $3, $4)', [modelId, 'in_stock', false, req.user.id]);
       }
       await recordActivity(client, req.user, 'add_stock', { model: mRes.rows[0].name, count });
+    });
+
+    const { rows } = await query('SELECT * FROM models WHERE id = $1', [modelId]);
+    const [model] = await hydrateModels(rows);
+    res.json(model);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/models/:id/photos', requireAuth, requireOwnerOrAdmin, upload.array('photos', 12), async (req, res, next) => {
+  try {
+    const modelId = Number(req.params.id);
+    const files = req.files || [];
+    let dims = [];
+    try { dims = JSON.parse(req.body?.photoDims || '[]'); } catch { return res.status(400).json({ error: 'Invalid photo sizes' }); }
+    if (!files.length) return res.status(400).json({ error: 'Add at least one photo' });
+    const kinds = files.map((f) => pictureType(f.buffer));
+    if (kinds.some((k) => !k)) return res.status(400).json({ error: 'Only JPEG, PNG or WebP pictures are accepted' });
+    let previews;
+    try {
+      previews = await Promise.all(files.map((f) => makePreview(f.buffer)));
+    } catch {
+      return res.status(400).json({ error: 'A picture could not be read' });
+    }
+
+    await withTransaction(async (client) => {
+      const mRes = await client.query('SELECT id, name FROM models WHERE id = $1', [modelId]);
+      if (!mRes.rows.length) {
+        const err = new Error('Model not found');
+        err.status = 404;
+        throw err;
+      }
+      const existing = await client.query('SELECT COUNT(*)::int AS cnt, COALESCE(MAX(sort_order), -1)::int AS max_ord FROM model_photos WHERE model_id = $1', [modelId]);
+      const slots = 12 - existing.rows[0].cnt;
+      if (slots <= 0) {
+        const err = new Error('Maximum 12 photos per model');
+        err.status = 400;
+        throw err;
+      }
+      const toAdd = files.slice(0, slots);
+      let ord = existing.rows[0].max_ord + 1;
+      for (let i = 0; i < toAdd.length; i++) {
+        const w = Number(dims[i]?.w) || 3;
+        const h = Number(dims[i]?.h) || 4;
+        await client.query(
+          `INSERT INTO model_photos (model_id, sort_order, w, h, mime_type, data, preview)
+           VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+          [modelId, ord++, w, h, kinds[i], toAdd[i].buffer, previews[i]]
+        );
+      }
+      if (existing.rows[0].cnt === 0) {
+        await client.query('UPDATE models SET ratio_w = $1, ratio_h = $2, updated_at = NOW() WHERE id = $3', [Number(dims[0]?.w) || 3, Number(dims[0]?.h) || 4, modelId]);
+      }
+      await recordActivity(client, req.user, 'update_model', { model: mRes.rows[0].name, field: 'photo_added', from: existing.rows[0].cnt, to: existing.rows[0].cnt + toAdd.length });
+    });
+
+    const { rows } = await query('SELECT * FROM models WHERE id = $1', [modelId]);
+    const [model] = await hydrateModels(rows);
+    res.json(model);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete('/models/:id/photos/:photoId', requireAuth, requireOwnerOrAdmin, async (req, res, next) => {
+  try {
+    const modelId = Number(req.params.id);
+    const photoId = Number(req.params.photoId);
+
+    await withTransaction(async (client) => {
+      const mRes = await client.query('SELECT id, name FROM models WHERE id = $1', [modelId]);
+      if (!mRes.rows.length) {
+        const err = new Error('Model not found');
+        err.status = 404;
+        throw err;
+      }
+      const del = await client.query('DELETE FROM model_photos WHERE id = $1 AND model_id = $2 RETURNING id', [photoId, modelId]);
+      if (!del.rows.length) {
+        const err = new Error('Photo not found');
+        err.status = 404;
+        throw err;
+      }
+      const first = await client.query('SELECT w, h FROM model_photos WHERE model_id = $1 ORDER BY sort_order ASC, id ASC LIMIT 1', [modelId]);
+      if (first.rows.length) {
+        await client.query('UPDATE models SET ratio_w = $1, ratio_h = $2, updated_at = NOW() WHERE id = $3', [first.rows[0].w, first.rows[0].h, modelId]);
+      }
+      await recordActivity(client, req.user, 'update_model', { model: mRes.rows[0].name, field: 'photo_removed', from: photoId, to: null });
     });
 
     const { rows } = await query('SELECT * FROM models WHERE id = $1', [modelId]);
@@ -388,6 +564,94 @@ router.patch('/models/:id/pieces/:pid', requireAuth, async (req, res, next) => {
           soldPrice: nextPrice ?? undefined,
         });
       }
+    });
+
+    const { rows } = await query('SELECT * FROM models WHERE id = $1', [modelId]);
+    const [model] = await hydrateModels(rows);
+    res.json(model);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/models/:id/photos', requireAuth, requireOwnerOrAdmin, upload.array('photos', 12), async (req, res, next) => {
+  try {
+    const modelId = Number(req.params.id);
+    const files = req.files || [];
+    let dims = [];
+    try { dims = JSON.parse(req.body?.photoDims || '[]'); } catch { return res.status(400).json({ error: 'Invalid photo sizes' }); }
+    if (!files.length) return res.status(400).json({ error: 'Add at least one photo' });
+    const kinds = files.map((f) => pictureType(f.buffer));
+    if (kinds.some((k) => !k)) return res.status(400).json({ error: 'Only JPEG, PNG or WebP pictures are accepted' });
+    let previews;
+    try {
+      previews = await Promise.all(files.map((f) => makePreview(f.buffer)));
+    } catch {
+      return res.status(400).json({ error: 'A picture could not be read' });
+    }
+
+    await withTransaction(async (client) => {
+      const mRes = await client.query('SELECT id, name FROM models WHERE id = $1', [modelId]);
+      if (!mRes.rows.length) {
+        const err = new Error('Model not found');
+        err.status = 404;
+        throw err;
+      }
+      const existing = await client.query('SELECT COUNT(*)::int AS cnt, COALESCE(MAX(sort_order), -1)::int AS max_ord FROM model_photos WHERE model_id = $1', [modelId]);
+      const slots = 12 - existing.rows[0].cnt;
+      if (slots <= 0) {
+        const err = new Error('Maximum 12 photos per model');
+        err.status = 400;
+        throw err;
+      }
+      const toAdd = files.slice(0, slots);
+      let ord = existing.rows[0].max_ord + 1;
+      for (let i = 0; i < toAdd.length; i++) {
+        const w = Number(dims[i]?.w) || 3;
+        const h = Number(dims[i]?.h) || 4;
+        await client.query(
+          `INSERT INTO model_photos (model_id, sort_order, w, h, mime_type, data, preview)
+           VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+          [modelId, ord++, w, h, kinds[i], toAdd[i].buffer, previews[i]]
+        );
+      }
+      if (existing.rows[0].cnt === 0) {
+        await client.query('UPDATE models SET ratio_w = $1, ratio_h = $2, updated_at = NOW() WHERE id = $3', [Number(dims[0]?.w) || 3, Number(dims[0]?.h) || 4, modelId]);
+      }
+      await recordActivity(client, req.user, 'update_model', { model: mRes.rows[0].name, field: 'photo_added', from: existing.rows[0].cnt, to: existing.rows[0].cnt + toAdd.length });
+    });
+
+    const { rows } = await query('SELECT * FROM models WHERE id = $1', [modelId]);
+    const [model] = await hydrateModels(rows);
+    res.json(model);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete('/models/:id/photos/:photoId', requireAuth, requireOwnerOrAdmin, async (req, res, next) => {
+  try {
+    const modelId = Number(req.params.id);
+    const photoId = Number(req.params.photoId);
+
+    await withTransaction(async (client) => {
+      const mRes = await client.query('SELECT id, name FROM models WHERE id = $1', [modelId]);
+      if (!mRes.rows.length) {
+        const err = new Error('Model not found');
+        err.status = 404;
+        throw err;
+      }
+      const del = await client.query('DELETE FROM model_photos WHERE id = $1 AND model_id = $2 RETURNING id', [photoId, modelId]);
+      if (!del.rows.length) {
+        const err = new Error('Photo not found');
+        err.status = 404;
+        throw err;
+      }
+      const first = await client.query('SELECT w, h FROM model_photos WHERE model_id = $1 ORDER BY sort_order ASC, id ASC LIMIT 1', [modelId]);
+      if (first.rows.length) {
+        await client.query('UPDATE models SET ratio_w = $1, ratio_h = $2, updated_at = NOW() WHERE id = $3', [first.rows[0].w, first.rows[0].h, modelId]);
+      }
+      await recordActivity(client, req.user, 'update_model', { model: mRes.rows[0].name, field: 'photo_removed', from: photoId, to: null });
     });
 
     const { rows } = await query('SELECT * FROM models WHERE id = $1', [modelId]);

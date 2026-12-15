@@ -182,17 +182,29 @@ export const setMadeToOrder = STATIC_MODE
       request(`/api/models/${mid}/pieces/${pid}`, { method: 'PATCH', body: JSON.stringify({ madeToOrder: on }) });
 
 // ---- sharing (one share holds at most 10 images) ----
-export const prepareShare = async (ids) => {
-  if (ids.length > 10) throw new Error('One share can hold at most 10 images');
-  const models = await Promise.all(ids.map((id) => getModel(id)));
-  const items = models.map((m) => ({
-    id: m.id,
-    name: m.name,
-    size: m.size,
-    price: m.price,
-    label: labelFor(m),
-    bg: cover(m),
-  }));
+const normSel = (entry) => (typeof entry === 'object' ? entry : { modelId: entry, photoId: null });
+
+export const prepareShare = async (entries) => {
+  if (entries.length > 10) throw new Error('One share can hold at most 10 images');
+  const norm = entries.map(normSel);
+  const uniqueIds = [...new Set(norm.map((e) => e.modelId))];
+  const fetched = await Promise.all(uniqueIds.map((id) => getModel(id)));
+  const byId = new Map(fetched.map((m) => [m.id, m]));
+  const items = norm.map((e) => {
+    const m = byId.get(e.modelId);
+    const photo = (e.photoId && m.photos?.find((p) => p.id === e.photoId)) || m.photos?.[0] || null;
+    return {
+      key: `${m.id}:${photo?.id || 'cover'}`,
+      id: m.id,
+      modelId: m.id,
+      photoId: photo?.id || null,
+      name: m.name,
+      size: m.size,
+      price: m.price,
+      label: labelFor(m),
+      bg: photo ? photoBg(photo) : art(m.ratio),
+    };
+  });
   return { items, notReady: items.filter((i) => i.label.tone !== 'green').length };
 };
 
@@ -221,12 +233,17 @@ export const createModel = STATIC_MODE
 // The main photo of each chosen model, ready for the phone's share menu.
 export const shareFiles = STATIC_MODE
   ? staticStore.shareFiles
-  : async (ids) => {
-      const models = await Promise.all(ids.map((id) => getModel(id)));
+  : async (entries) => {
+      const norm = entries.map(normSel);
+      const uniqueIds = [...new Set(norm.map((e) => e.modelId))];
+      const fetched = await Promise.all(uniqueIds.map((id) => getModel(id)));
+      const byId = new Map(fetched.map((m) => [m.id, m]));
       const out = [];
-      for (const m of models) {
-        if (!m.photos?.length) continue;
-        const res = await fetch(m.photos[0].url);
+      for (const e of norm) {
+        const m = byId.get(e.modelId);
+        const photo = (e.photoId && m?.photos?.find((p) => p.id === e.photoId)) || m?.photos?.[0];
+        if (!photo?.url) continue;
+        const res = await fetch(photo.url);
         if (!res.ok) continue;
         const blob = await res.blob();
         out.push(new File([blob], `${m.name}.jpg`, { type: blob.type || 'image/jpeg' }));
@@ -239,6 +256,20 @@ export const updateModel = STATIC_MODE
   ? staticStore.updateModel
   : (_u, mid, f) =>
       request(`/api/models/${mid}`, { method: 'PATCH', body: JSON.stringify(f) });
+
+export const addPhotos = STATIC_MODE
+  ? staticStore.addPhotos
+  : (_u, mid, photos) => {
+      const fd = new FormData();
+      fd.append('photoDims', JSON.stringify((photos || []).map((p) => ({ w: p.w, h: p.h }))));
+      (photos || []).forEach((p, idx) => fd.append('photos', p.blob, `photo-${idx}.jpg`));
+      return request(`/api/models/${mid}/photos`, { method: 'POST', body: fd });
+    };
+
+export const removePhoto = STATIC_MODE
+  ? staticStore.removePhoto
+  : (_u, mid, photoId) =>
+      request(`/api/models/${mid}/photos/${photoId}`, { method: 'DELETE' });
 
 // ---- users and roles (Admin) ----
 export const listUsers = STATIC_MODE

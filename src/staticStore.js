@@ -237,6 +237,35 @@ export function createStaticStore({
     return m;
   };
 
+  const addPhotos = async (u, mid, newPhotos) => {
+    if (!has(u, 'owner', 'admin')) throw new Error('Only the Owner or Admin can edit models');
+    const m = await getModel(mid);
+    const slots = 12 - (m.photos?.length || 0);
+    if (slots <= 0) throw new Error('Maximum 12 photos per model');
+    const added = (newPhotos || []).slice(0, slots).map((p) => ({
+      id: seq++,
+      blob: p.blob,
+      w: p.w,
+      h: p.h,
+      url: p.url || (p.blob && typeof URL !== 'undefined' ? URL.createObjectURL(p.blob) : ''),
+    }));
+    m.photos = [...(m.photos || []), ...added];
+    if (m.photos.length) m.ratio = [m.photos[0].w, m.photos[0].h];
+    note(u, 'update_model', { model: m.name, field: 'photo_added', from: m.photos.length - added.length, to: m.photos.length });
+    persistModel(m);
+    return m;
+  };
+
+  const removePhoto = async (u, mid, photoId) => {
+    if (!has(u, 'owner', 'admin')) throw new Error('Only the Owner or Admin can edit models');
+    const m = await getModel(mid);
+    m.photos = (m.photos || []).filter((p) => p.id !== Number(photoId));
+    if (m.photos.length) m.ratio = [m.photos[0].w, m.photos[0].h];
+    note(u, 'update_model', { model: m.name, field: 'photo_removed', from: photoId, to: null });
+    persistModel(m);
+    return m;
+  };
+
   const addStock = async (u, mid, count) => {
     const m = await getModel(mid);
     if (!(Number.isInteger(count) && count >= 1 && count <= 50)) throw new Error('Enter a number from 1 to 50');
@@ -245,6 +274,8 @@ export function createStaticStore({
     persistModel(m);
     return m;
   };
+
+
 
   const setStatus = async (u, mid, pid, status, soldPrice) => {
     const m = await getModel(mid);
@@ -258,6 +289,8 @@ export function createStaticStore({
     return m;
   };
 
+
+
   const setMadeToOrder = async (u, mid, pid, on) => {
     if (!has(u, 'owner', 'admin')) throw new Error('Only the Owner or Admin can change this');
     const m = await getModel(mid);
@@ -270,13 +303,22 @@ export function createStaticStore({
     return m;
   };
 
+
+
   const logShare = async (u, ids) => { note(u, 'share', { models: ids }); };
 
-  const shareFiles = async (ids) =>
-    ids
-      .map((id) => models.find((m) => m.id === id))
-      .filter((m) => m?.photos?.length && m.photos[0].blob)
-      .map((m) => new File([m.photos[0].blob], `${m.name}.jpg`, { type: m.photos[0].blob.type || 'image/jpeg' }));
+  const shareFiles = async (items) =>
+    items
+      .map((entry) => {
+        const modelId = typeof entry === 'object' ? entry.modelId : entry;
+        const photoId = typeof entry === 'object' ? entry.photoId : null;
+        const m = models.find((x) => x.id === modelId);
+        if (!m?.photos?.length) return null;
+        const p = (photoId && m.photos.find((ph) => ph.id === photoId)) || m.photos[0];
+        return p?.blob ? { name: m.name, blob: p.blob } : null;
+      })
+      .filter(Boolean)
+      .map((x) => new File([x.blob], `${x.name}.jpg`, { type: x.blob.type || 'image/jpeg' }));
 
   const adminsLeft = (skip) => users.filter((x) => x.active !== false && x.roles.includes('admin') && x.username !== skip).length;
   const requireAdmin = (u) => { if (!has(u, 'admin')) throw new Error('Only the Admin can manage users'); };
@@ -346,6 +388,8 @@ export function createStaticStore({
     getModel,
     createModel,
     updateModel,
+    addPhotos,
+    removePhoto,
     addStock,
     setStatus,
     setMadeToOrder,

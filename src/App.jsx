@@ -184,7 +184,7 @@ function List({ user, sel, toggle, open, openBasket, logout, newModel }) {
           <>
             <div className="grid">
               {items.map((m) => {
-                const picked = sel.includes(m.id);
+                const picked = sel.some((x) => x.modelId === m.id);
                 const [tone, text] = m.hidden ? ['grey', 'Hidden'] : stateTag(api.counts(m));
                 return (
                   <div className="card" key={m.id}>
@@ -256,23 +256,57 @@ function Model({ user, id, back, sel, toggle, share, flash }) {
   };
   if (!m) return (<><Top user={user} title="Loading…" back={back} /><div className="loading" role="status"><span className="spin" aria-hidden="true" />Loading model…</div></>);
   const c = api.counts(m);
-  const picked = sel.includes(m.id);
+  const pickedPhotos = sel.filter((x) => x.modelId === m.id);
+  const picked = pickedPhotos.length > 0;
+  const full = sel.length >= MAX_IMAGES;
   const tag = (p) => (p.status === 'in_stock' ? 'Customisable' : 'Can be recreated');
   const change = (p, v) => {
     if (v !== 'sold') return run(api.setStatus(user, m.id, p.id, v), 'Status updated');
     const price = Number(window.prompt('Sold price (₹)', m.price || '')); // replace with a proper sheet later
     if (price > 0) run(api.setStatus(user, m.id, p.id, 'sold', price), 'Marked as sold');
   };
+  const pickMorePhotos = async (e) => {
+    const files = [...e.target.files];
+    e.target.value = '';
+    if (!files.length) return;
+    setErr('');
+    setBusy(true);
+    try {
+      const out = await Promise.all(files.map((x) => shrink(x)));
+      await api.addPhotos(user, m.id, out);
+      await load();
+      flash(`Added ${out.length} ${out.length === 1 ? 'photo' : 'photos'}`);
+    } catch (x) {
+      setErr(x.message || 'Could not add photos');
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
     <>
       <Top user={user} title={m.name} back={back} />
       <div className="scroll">
         <button className="hero" aria-label={'View ' + m.name + ' photo'} style={{ backgroundImage: api.cover(m) }} onClick={() => setView({ title: m.name, ratio: m.ratio, image: api.cover(m) })} />
-        {m.photos && m.photos.length > 1 && (
+        {m.photos && m.photos.length > 0 && (
           <div className="strip">
-            {m.photos.map((p, i) => (
-              <button key={p.id} className="stripimg" aria-label={'View photo ' + (i + 1)} style={{ backgroundImage: api.photoBg(p) }} onClick={() => setView({ title: m.name, ratio: [p.w, p.h], image: api.photoBg(p) })} />
-            ))}
+            {m.photos.map((p, i) => {
+              const pSel = sel.some((x) => x.modelId === m.id && x.photoId === p.id);
+              return (
+                <div className="strip-item" key={p.id}>
+                  <button className="stripimg" aria-label={'View photo ' + (i + 1)} style={{ backgroundImage: api.photoBg(p) }} onClick={() => setView({ title: m.name, ratio: [p.w, p.h], image: api.photoBg(p) })} />
+                  <button
+                    type="button"
+                    className={'strip-sel' + (pSel ? ' on' : '')}
+                    aria-pressed={pSel}
+                    aria-label={(pSel ? 'Deselect photo ' : 'Select photo ') + (i + 1)}
+                    disabled={!pSel && full}
+                    onClick={() => toggle(m.id, p.id)}
+                  >
+                    {pSel ? '✓' : '+'}
+                  </button>
+                </div>
+              );
+            })}
           </div>
         )}
         <p className="sub">{m.category} · {m.size} <Tag tone="grey">{m.material}</Tag></p>
@@ -341,12 +375,39 @@ function Model({ user, id, back, sel, toggle, share, flash }) {
                 {m.hidden ? 'Show in list' : 'Hide from list'}
               </button>
             </span>
+            <span className="label">Photos ({m.photos?.length || 0} of 12)</span>
+            {m.photos?.length > 0 && (
+              <div className="shots">
+                {m.photos.map((p, i) => (
+                  <div className="shot" key={p.id} style={{ backgroundImage: api.photoBg(p) }}>
+                    <button
+                      type="button"
+                      aria-label={'Remove photo ' + (i + 1)}
+                      disabled={busy}
+                      onClick={() => run(api.removePhoto(user, m.id, p.id), 'Photo removed')}
+                    >
+                      ✕
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+            {(m.photos?.length || 0) < 12 && (
+              <label className="btn addphoto" style={{ marginTop: 4 }}>
+                {busy ? 'Uploading…' : '+ Add photos'}
+                <input className="vh" type="file" accept="image/*" multiple disabled={busy} onChange={pickMorePhotos} />
+              </label>
+            )}
           </section>
         )}
       </div>
       <div className="bar">
-        <button className="btn primary" style={{ flex: 1 }} onClick={() => share(m.id)}>Share</button>
-        <button className="btn" aria-pressed={picked} onClick={() => toggle(m.id)}>{picked ? 'Selected' : '+ Select'}</button>
+        <button className="btn primary" style={{ flex: 1 }} onClick={() => share(m.id, picked ? null : (m.photos?.[0]?.id || null))}>
+          {picked ? `Share (${pickedPhotos.length})` : 'Share'}
+        </button>
+        <button className="btn" aria-pressed={picked} onClick={() => toggle(m.id, m.photos?.[0]?.id || null)}>
+          {picked ? `Selected (${pickedPhotos.length})` : '+ Select'}
+        </button>
       </div>
       {view && <Viewer v={view} close={() => setView(null)} />}
     </>
@@ -422,10 +483,10 @@ function Basket({ user, ids, back, remove, flash }) {
         {api.SHOW_STOCK && d && d.notReady > 0 && <p className="banner" role="status">{d.notReady} of {d.items.length} items are not in ready stock. The message says which.</p>}
         {d && d.items.length === 0 && <p className="empty">Nothing selected yet. Tap the circle on a model in {api.SHOW_STOCK ? 'Stock' : 'Gallery'} to add it here.</p>}
         {d && d.items.map((i) => (
-          <div className="brow" key={i.id}>
+          <div className="brow" key={i.key}>
             <div className="mini" style={{ backgroundImage: i.bg }} />
             <div><div className="name">{i.name}</div><p className="sub">{i.size}</p>{api.SHOW_STOCK ? <Tag tone={i.label.tone}>{i.label.text}</Tag> : (i.price > 0 && <p className="sub">{rupees(i.price)}</p>)}</div>
-            <button aria-label={'Remove ' + i.name} onClick={() => remove(i.id)}>✕</button>
+            <button aria-label={'Remove ' + i.name} onClick={() => remove(i.modelId, i.photoId)}>✕</button>
           </div>
         ))}
         <label className="label" htmlFor="msg">Message</label>
@@ -551,7 +612,13 @@ export default function App() {
     const t = setInterval(() => { if (!api.session.get()) setUser(null); }, 60000);
     return () => clearInterval(t);
   }, []);
-  const toggle = (id) => setSel((s) => (s.includes(id) ? s.filter((x) => x !== id) : s.length >= MAX_IMAGES ? s : [...s, id]));
+  const toggle = (modelId, photoId = null) =>
+    setSel((s) => {
+      const match = (x) => x.modelId === modelId && (photoId === null ? true : x.photoId === photoId);
+      if (s.some(match)) return s.filter((x) => !match(x));
+      if (s.length >= MAX_IMAGES) return s;
+      return [...s, { modelId, photoId }];
+    });
   const onLogin = (u, wasSetup) => { setUser(u); flash(wasSetup ? `Owner account created for ${u.name}` : `Signed in as ${u.name}`); };
   const logout = () => { api.logout(); setUser(null); setSel([]); setScr({ name: 'list' }); flash('Signed out'); };
   const home = () => setScr({ name: 'list' });
@@ -568,7 +635,20 @@ export default function App() {
     <div className="app">
       {scr.name === 'list' && <List user={user} sel={sel} toggle={toggle} logout={logout} open={(id) => setScr({ name: 'model', id })} openBasket={() => go('basket')} newModel={() => go('new')} />}
       {scr.name === 'new' && <NewModel user={user} back={home} done={(id, name) => { setScr({ name: 'model', id }); flash(`Model "${name}" created`); }} />}
-      {scr.name === 'model' && <Model user={user} id={scr.id} back={home} sel={sel} toggle={toggle} flash={flash} share={(id) => { setSel([id]); go('basket'); }} />}
+      {scr.name === 'model' && (
+        <Model
+          user={user}
+          id={scr.id}
+          back={home}
+          sel={sel}
+          toggle={toggle}
+          flash={flash}
+          share={(id, photoId) => {
+            if (photoId !== null) setSel([{ modelId: id, photoId }]);
+            go('basket');
+          }}
+        />
+      )}
       {scr.name === 'basket' && <Basket user={user} ids={sel} remove={toggle} flash={flash} />}
       {scr.name === 'menu' && <Menu user={user} logout={logout} go={go} />}
       {scr.name === 'log' && <LogScreen user={user} back={() => go('menu')} />}
