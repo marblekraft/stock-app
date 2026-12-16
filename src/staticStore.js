@@ -13,6 +13,42 @@ export function createStaticStore({
 } = {}) {
   let seq = 1;
   let models = [];
+  const undoActions = new Map();
+  const MODEL_UNDO_MS = 20_000;
+
+  const expireUndo = (id) => {
+    const pending = undoActions.get(id);
+    if (pending?.action === 'delete') {
+      models = models.filter((m) => m.id !== pending.modelId);
+      openDb().then((db) => {
+        if (db) db.transaction('models', 'readwrite').objectStore('models').delete(pending.modelId);
+      }).catch((err) => console.error('Could not finalize model deletion:', err));
+    }
+    undoActions.delete(id);
+    openDb().then((db) => {
+      if (db) db.transaction('undo', 'readwrite').objectStore('undo').delete(id);
+    }).catch((err) => console.error('Could not clear expired Undo action:', err));
+  };
+
+  const scheduleUndo = (id, expiresAt) => {
+    const delay = Math.max(0, expiresAt - Date.now());
+    const timer = setTimeout(() => expireUndo(id), delay);
+    timer.unref?.();
+  };
+
+  const makeUndo = (modelId, action, payload) => {
+    const id = typeof crypto !== 'undefined' && crypto.randomUUID
+      ? crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const createdAt = Date.now();
+    const pending = { id, modelId, action, payload, createdAt, expiresAt: createdAt + MODEL_UNDO_MS };
+    undoActions.set(id, pending);
+    scheduleUndo(id, pending.expiresAt);
+    openDb().then((db) => {
+      if (db) db.transaction('undo', 'readwrite').objectStore('undo').put(pending);
+    }).catch((err) => console.error('Could not persist model Undo action:', err));
+    return id;
+  };
 
   const readJson = (key, fallback) => {
     try {
@@ -58,10 +94,13 @@ export function createStaticStore({
   const openDb = () =>
     new Promise((resolve, reject) => {
       if (!idbFactory) return resolve(null);
-      const req = idbFactory.open(IDB_NAME, 1);
+      const req = idbFactory.open(IDB_NAME, 2);
       req.onupgradeneeded = () => {
         if (!req.result.objectStoreNames.contains('models')) {
           req.result.createObjectStore('models', { keyPath: 'id' });
+        }
+        if (!req.result.objectStoreNames.contains('undo')) {
+          req.result.createObjectStore('undo', { keyPath: 'id' });
         }
       };
       req.onsuccess = () => resolve(req.result);
@@ -83,14 +122,16 @@ export function createStaticStore({
 
   const ready = openDb()
     .then((db) => {
-      if (!db) return [];
-      return new Promise((resolve) => {
-        const q = db.transaction('models').objectStore('models').getAll();
-        q.onsuccess = () => resolve(q.result || []);
-        q.onerror = () => resolve([]);
+      if (!db) return { rows: [], undoRows: [] };
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(['models', 'undo']);
+        const modelsRequest = tx.objectStore('models').getAll();
+        const undoRequest = tx.objectStore('undo').getAll();
+        tx.oncomplete = () => resolve({ rows: modelsRequest.result || [], undoRows: undoRequest.result || [] });
+        tx.onerror = () => reject(tx.error);
       });
     })
-    .then((rows) => {
+    .then(({ rows, undoRows }) => {
       models = rows.map((r) => {
         const photos = (r.photos || []).map((p) => ({
           ...p,
@@ -100,6 +141,16 @@ export function createStaticStore({
         photos.forEach((p) => { seq = Math.max(seq, Number(p.id || 0) + 1); });
         (r.pieces || []).forEach((p) => { seq = Math.max(seq, Number(p.id || 0) + 1); });
         return { ...r, pieces: r.pieces || [], photos };
+      });
+      undoRows.sort((a, b) => (a.createdAt || a.expiresAt) - (b.createdAt || b.expiresAt));
+      undoRows.forEach((action) => {
+        if (action.expiresAt <= Date.now()) {
+          undoActions.set(action.id, action);
+          expireUndo(action.id);
+        } else {
+          undoActions.set(action.id, action);
+          scheduleUndo(action.id, action.expiresAt);
+        }
       });
     })
     .catch(() => {});
@@ -156,14 +207,14 @@ export function createStaticStore({
         const inStock = (m.pieces || []).filter((p) => p.status === 'in_stock').length;
         const okCat = cat === 'All' || cat === m.category;
         const okAvail = avail === 'any' || (avail === 'in_stock' && inStock > 0) || (avail === 'past' && inStock === 0);
-        return (showHidden || !m.hidden) && okCat && okAvail && m.name.toLowerCase().includes(s);
+        return !m.deleted && (showHidden || !m.hidden) && okCat && okAvail && m.name.toLowerCase().includes(s);
       });
     const end = cursor + limit;
     return { total: filtered.length, items: filtered.slice(cursor, end), next: end < filtered.length ? end : null };
   };
 
   const getModel = async (id) => {
-    const m = models.find((x) => x.id === Number(id));
+    const m = models.find((x) => x.id === Number(id) && !x.deleted);
     if (!m) throw new Error('Model not found');
     return m;
   };
@@ -203,15 +254,19 @@ export function createStaticStore({
 
   const updateModel = async (u, mid, f) => {
     if (!has(u, 'owner', 'admin')) throw new Error('Only the Owner or Admin can edit models');
-    const m = models.find((x) => x.id === Number(mid));
+    const m = models.find((x) => x.id === Number(mid) && !x.deleted);
     if (!m) throw new Error('Model not found');
 
+    const before = {};
+    const after = {};
     const fields = ['name', 'size', 'category', 'material'];
     for (const k of fields) {
       if (f[k] !== undefined) {
         const val = String(f[k]).trim();
         if (!val) throw new Error(`Enter a ${k}`);
         if (val !== m[k]) {
+          before[k] = m[k];
+          after[k] = val;
           note(u, 'update_model', { model: m.name, field: k, from: m[k], to: val });
           m[k] = val;
         }
@@ -222,6 +277,8 @@ export function createStaticStore({
       if (rawPrice !== null && !(rawPrice > 0)) throw new Error('Price must be greater than 0');
       const nextPrice = rawPrice !== null ? Math.round(rawPrice) : null;
       if (nextPrice !== m.price) {
+        before.price = m.price;
+        after.price = nextPrice;
         note(u, 'update_model', { model: m.name, field: 'price', from: m.price, to: nextPrice });
         m.price = nextPrice;
       }
@@ -229,12 +286,14 @@ export function createStaticStore({
     if (f.hidden !== undefined) {
       const nextHidden = Boolean(f.hidden);
       if (nextHidden !== Boolean(m.hidden)) {
+        before.hidden = Boolean(m.hidden);
+        after.hidden = nextHidden;
         note(u, 'update_model', { model: m.name, field: 'hidden', from: Boolean(m.hidden), to: nextHidden });
         m.hidden = nextHidden;
       }
     }
     persistModel(m);
-    return m;
+    return { model: m, undoToken: Object.keys(before).length ? makeUndo(m.id, 'update', { before, after }) : null };
   };
 
   const addPhotos = async (u, mid, newPhotos) => {
@@ -253,17 +312,82 @@ export function createStaticStore({
     if (m.photos.length) m.ratio = [m.photos[0].w, m.photos[0].h];
     note(u, 'update_model', { model: m.name, field: 'photo_added', from: m.photos.length - added.length, to: m.photos.length });
     persistModel(m);
-    return m;
+    return { model: m, undoToken: makeUndo(m.id, 'photo_add', added.map((p) => p.id)) };
   };
 
   const removePhoto = async (u, mid, photoId) => {
     if (!has(u, 'owner', 'admin')) throw new Error('Only the Owner or Admin can edit models');
     const m = await getModel(mid);
+    const removed = (m.photos || []).find((p) => p.id === Number(photoId));
+    if (!removed) throw new Error('Photo not found');
+    const beforeRatio = [...m.ratio];
     m.photos = (m.photos || []).filter((p) => p.id !== Number(photoId));
     if (m.photos.length) m.ratio = [m.photos[0].w, m.photos[0].h];
     note(u, 'update_model', { model: m.name, field: 'photo_removed', from: photoId, to: null });
     persistModel(m);
-    return m;
+    return { model: m, undoToken: makeUndo(m.id, 'photo_remove', { photo: removed, ratio: beforeRatio }) };
+  };
+
+  const deleteModel = async (u, mid) => {
+    if (!has(u, 'owner', 'admin')) throw new Error('Only the Owner or Admin can delete models');
+    const m = await getModel(mid);
+    m.deleted = true;
+    note(u, 'delete_model', { model: m.name });
+    persistModel(m);
+    return { deleted: true, undoToken: makeUndo(m.id, 'delete', {}) };
+  };
+
+  const undoModelAction = async (u, token) => {
+    if (!has(u, 'owner', 'admin')) throw new Error('Only the Owner or Admin can undo model changes');
+    const pending = undoActions.get(token);
+    if (!pending || pending.expiresAt <= Date.now()) {
+      expireUndo(token);
+      throw new Error('The Undo period has expired');
+    }
+    let pastTarget = false;
+    for (const [id, action] of undoActions) {
+      if (id === token) {
+        pastTarget = true;
+        continue;
+      }
+      if (pastTarget && action.modelId === pending.modelId && action.expiresAt > Date.now()) {
+        throw new Error('Undo the latest change to this model first');
+      }
+    }
+    const m = models.find((x) => x.id === pending.modelId);
+    if (!m) throw new Error('Model no longer exists');
+    if (pending.action === 'update') {
+      for (const [field, value] of Object.entries(pending.payload.before)) {
+        if (m[field] === pending.payload.after[field]) m[field] = value;
+      }
+    }
+    if (pending.action === 'photo_add') m.photos = m.photos.filter((p) => !pending.payload.includes(p.id));
+    if (pending.action === 'photo_remove') {
+      const photo = pending.payload.photo;
+      m.photos.push({
+        ...photo,
+        url: photo.blob && typeof URL !== 'undefined' && URL.createObjectURL
+          ? URL.createObjectURL(photo.blob)
+          : photo.url,
+      });
+      m.photos.sort((a, b) => a.id - b.id);
+      m.ratio = pending.payload.ratio;
+    }
+    if (pending.action === 'delete') m.deleted = false;
+    undoActions.delete(token);
+    openDb().then((db) => {
+      if (db) db.transaction('undo', 'readwrite').objectStore('undo').delete(token);
+    }).catch((err) => console.error('Could not clear undone model action:', err));
+    note(u, 'undo_model_action', { model: m.name, action: pending.action });
+    persistModel(m);
+    return { model: m, undone: true };
+  };
+
+  const listPendingUndo = async (u) => {
+    if (!has(u, 'owner', 'admin')) return [];
+    return [...undoActions.values()]
+      .filter((action) => action.expiresAt > Date.now())
+      .map(({ id, modelId, action, expiresAt }) => ({ id, modelId, action, expiresAt }));
   };
 
   const addStock = async (u, mid, count) => {
@@ -388,6 +512,9 @@ export function createStaticStore({
     getModel,
     createModel,
     updateModel,
+    deleteModel,
+    undoModelAction,
+    listPendingUndo,
     addPhotos,
     removePhoto,
     addStock,

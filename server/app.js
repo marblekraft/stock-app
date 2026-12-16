@@ -7,19 +7,22 @@ import authRoutes from './routes/auth.js';
 import modelRoutes from './routes/models.js';
 import logRoutes from './routes/log.js';
 import userRoutes from './routes/users.js';
+import { storageOrigin } from './storage.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const distDir = path.resolve(__dirname, '..', 'dist');
 
 export function createApp() {
   const app = express();
+  const storageUrl = storageOrigin();
   app.disable('x-powered-by');
   app.use(
     helmet({
       contentSecurityPolicy: {
         directives: {
           ...helmet.contentSecurityPolicy.getDefaultDirectives(),
-          'img-src': ["'self'", 'data:', 'blob:'],
+          'img-src': ["'self'", 'data:', 'blob:', ...(storageUrl ? [storageUrl] : [])],
+          'connect-src': ["'self'", ...(storageUrl ? [storageUrl] : [])],
           'upgrade-insecure-requests': process.env.NODE_ENV === 'production' ? [] : null,
         },
       },

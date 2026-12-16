@@ -6,7 +6,7 @@ const isLocal = !url || /@(localhost|127\.0\.0\.1)(:|\/)/i.test(url);
 
 export const pool = new Pool({
   connectionString: url,
-  max: isLocal ? 10 : 2,
+  max: 1,
   idleTimeoutMillis: 10_000,
   connectionTimeoutMillis: 10_000,
   ...(isLocal ? {} : { ssl: { rejectUnauthorized: false } }),

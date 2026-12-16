@@ -2,13 +2,29 @@ import { useEffect, useRef, useState } from 'react';
 import * as api from './api';
 import { shrink } from './photos';
 import { Top } from './ui';
-import { Menu, LogScreen, UsersScreen } from './Owner';
+import { Menu, ManageModels, LogScreen, UsersScreen } from './Owner';
 
 const CATS = ['All', 'Murti', 'Mandir'];
 const AVAIL = [['in_stock', 'In stock'], ['past', 'Past work']];
 const MAX_IMAGES = 10;
 const rupees = (n) => (n > 0 ? '₹ ' + n.toLocaleString('en-IN') : '');
 const Tag = ({ tone, children }) => <span className={'tag ' + tone}>{children}</span>;
+function Photo({ photo, preview = false, width, height, className, loading = 'lazy', fetchPriority = 'auto' }) {
+  const src = preview ? api.photoPreviewUrl(photo) : api.photoUrl(photo);
+  if (!src) return null;
+  return (
+    <img
+      className={className}
+      src={src}
+      width={width || photo.w || 600}
+      height={height || photo.h || 400}
+      alt=""
+      loading={loading}
+      fetchPriority={fetchPriority}
+      decoding="async"
+    />
+  );
+}
 const stateTag = (c) => (c.in_stock ? ['green', c.in_stock + ' in stock'] : c.reserved ? ['blue', c.reserved + ' reserved'] : ['grey', 'Past work']);
 
 const gcd = (a, b) => (b ? gcd(b, a % b) : a);
@@ -22,7 +38,9 @@ function Viewer({ v, close }) {
     <div className="viewer" role="dialog" aria-label={v.title + ' photo'}>
       <div className="vtop"><span>{v.title}</span><button aria-label="Close photo" onClick={close}>✕</button></div>
       <div className="vbody">
-        <div style={{ width: rw * k, height: rh * k, borderRadius: 8, backgroundColor: '#eceae6', backgroundImage: v.image, backgroundSize: 'contain', backgroundRepeat: 'no-repeat', backgroundPosition: 'center' }} />
+        <div style={{ width: rw * k, height: rh * k, borderRadius: 8, backgroundColor: '#eceae6', backgroundImage: v.photo ? 'none' : v.image }}>
+          {v.photo && <Photo photo={v.photo} className="viewer-photo" loading="eager" fetchPriority="high" />}
+        </div>
       </div>
       <div className="vcap">Original ratio {text}</div>
     </div>
@@ -92,7 +110,9 @@ function AddStock({ user, close, openNew, done }) {
               {res.map((x) => (
                 <li key={x.id}>
                   <button onClick={() => setM(x)}>
-                    <span className="mini" style={{ backgroundImage: api.cover(x) }} />
+                    <span className="mini" style={{ backgroundImage: api.coverPhoto(x) ? undefined : api.cover(x) }}>
+                      <Photo photo={api.coverPhoto(x)} preview width={56} height={56} />
+                    </span>
                     <span><span className="name">{x.name}</span><span className="sub">{x.category} · {x.size} · {x.material}</span></span>
                   </button>
                 </li>
@@ -104,7 +124,9 @@ function AddStock({ user, close, openNew, done }) {
         ) : (
           <>
             <div className="brow">
-              <div className="mini" style={{ backgroundImage: api.cover(m) }} />
+              <div className="mini" style={{ backgroundImage: api.coverPhoto(m) ? undefined : api.cover(m) }}>
+                <Photo photo={api.coverPhoto(m)} preview width={56} height={56} />
+              </div>
               <div><div className="name">{m.name}</div><p className="sub">{m.category} · {m.size} · {m.material}</p></div>
               <button className="btn" style={{ width: 'auto', fontSize: 14, fontWeight: 500, padding: '0 14px', color: 'var(--text)' }} onClick={() => { setM(null); setErr(''); }}>Change</button>
             </div>
@@ -183,12 +205,21 @@ function List({ user, sel, toggle, open, openBasket, logout, newModel }) {
         {items && (
           <>
             <div className="grid">
-              {items.map((m) => {
+              {items.map((m, index) => {
                 const picked = sel.some((x) => x.modelId === m.id);
                 const [tone, text] = m.hidden ? ['grey', 'Hidden'] : stateTag(api.counts(m));
+                const photo = api.coverPhoto(m);
+                const priority = index < 4;
                 return (
                   <div className="card" key={m.id}>
-                    <button className="thumb" aria-label={'View ' + m.name + ' photo'} style={{ backgroundImage: api.cover(m) }} onClick={() => setView({ title: m.name, ratio: m.ratio, image: api.cover(m) })} />
+                    <button
+                      className="thumb"
+                      aria-label={'View ' + m.name + ' photo'}
+                      style={{ backgroundImage: photo ? undefined : api.cover(m) }}
+                      onClick={() => setView({ title: m.name, ratio: photo ? [photo.w, photo.h] : m.ratio, photo, image: api.cover(m) })}
+                    >
+                      <Photo photo={photo} preview width={600} height={400} loading={priority ? 'eager' : 'lazy'} fetchPriority={priority ? 'high' : 'auto'} />
+                    </button>
                     <div>
                       <div className="name"><a href="#" onClick={(e) => { e.preventDefault(); open(m.id); }} style={{ color: 'inherit', textDecoration: 'none' }}>{m.name}</a></div>
                       <p className="sub">{m.category} · {m.size}</p>
@@ -234,7 +265,7 @@ function List({ user, sel, toggle, open, openBasket, logout, newModel }) {
   );
 }
 
-function Model({ user, id, back, sel, toggle, share, flash }) {
+function Model({ user, id, back, sel, toggle, share, flash, addUndo, onDeleted }) {
   const [m, setM] = useState(null);
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
@@ -250,7 +281,10 @@ function Model({ user, id, back, sel, toggle, share, flash }) {
     setErr('');
     setBusy(true);
     p.then(
-      () => load().then(() => { if (doneMsg) flash(doneMsg); }),
+      (result) => {
+        if (result?.undoToken) addUndo(result.undoToken, doneMsg || 'Model updated', m.id);
+        return load().then(() => { if (!result?.undoToken && doneMsg) flash(doneMsg); });
+      },
       (e) => setErr(e.message)
     ).finally(() => setBusy(false));
   };
@@ -273,9 +307,9 @@ function Model({ user, id, back, sel, toggle, share, flash }) {
     setBusy(true);
     try {
       const out = await Promise.all(files.map((x) => shrink(x)));
-      await api.addPhotos(user, m.id, out);
+      const result = await api.addPhotos(user, m.id, out);
+      addUndo(result.undoToken, `Added ${out.length} ${out.length === 1 ? 'photo' : 'photos'}`, m.id);
       await load();
-      flash(`Added ${out.length} ${out.length === 1 ? 'photo' : 'photos'}`);
     } catch (x) {
       setErr(x.message || 'Could not add photos');
     } finally {
@@ -286,14 +320,23 @@ function Model({ user, id, back, sel, toggle, share, flash }) {
     <>
       <Top user={user} title={m.name} back={back} />
       <div className="scroll">
-        <button className="hero" aria-label={'View ' + m.name + ' photo'} style={{ backgroundImage: api.cover(m) }} onClick={() => setView({ title: m.name, ratio: m.ratio, image: api.cover(m) })} />
+        <button
+          className="hero"
+          aria-label={'View ' + m.name + ' photo'}
+          style={{ backgroundImage: api.coverPhoto(m) ? undefined : api.cover(m) }}
+          onClick={() => setView({ title: m.name, ratio: m.ratio, photo: api.coverPhoto(m), image: api.cover(m) })}
+        >
+          <Photo photo={api.coverPhoto(m)} width={600} height={400} loading="eager" fetchPriority="high" />
+        </button>
         {m.photos && m.photos.length > 0 && (
           <div className="strip">
             {m.photos.map((p, i) => {
               const pSel = sel.some((x) => x.modelId === m.id && x.photoId === p.id);
               return (
                 <div className="strip-item" key={p.id}>
-                  <button className="stripimg" aria-label={'View photo ' + (i + 1)} style={{ backgroundImage: api.photoBg(p) }} onClick={() => setView({ title: m.name, ratio: [p.w, p.h], image: api.photoBg(p) })} />
+                  <button className="stripimg" aria-label={'View photo ' + (i + 1)} onClick={() => setView({ title: m.name, ratio: [p.w, p.h], photo: p, image: api.photoBg(p) })}>
+                    <Photo photo={p} preview width={72} height={72} />
+                  </button>
                   <button
                     type="button"
                     className={'strip-sel' + (pSel ? ' on' : '')}
@@ -379,7 +422,8 @@ function Model({ user, id, back, sel, toggle, share, flash }) {
             {m.photos?.length > 0 && (
               <div className="shots">
                 {m.photos.map((p, i) => (
-                  <div className="shot" key={p.id} style={{ backgroundImage: api.photoBg(p) }}>
+                  <div className="shot" key={p.id}>
+                    <Photo photo={p} preview width={72} height={72} />
                     <button
                       type="button"
                       aria-label={'Remove photo ' + (i + 1)}
@@ -398,6 +442,25 @@ function Model({ user, id, back, sel, toggle, share, flash }) {
                 <input className="vh" type="file" accept="image/*" multiple disabled={busy} onChange={pickMorePhotos} />
               </label>
             )}
+            <button
+              className="btn danger"
+              style={{ width: '100%', marginTop: 16 }}
+              disabled={busy}
+              onClick={() => {
+                if (!window.confirm(`Delete "${m.name}" and all its stock and photos? You can undo this for 20 seconds.`)) return;
+                setBusy(true);
+                api.deleteModel(user, m.id).then(
+                  (result) => {
+                    addUndo(result.undoToken, `Deleted ${m.name}`, m.id);
+                    onDeleted();
+                  },
+                  (error) => setErr(error.message)
+                ).finally(() => setBusy(false));
+              }}
+            >
+              Delete whole model
+            </button>
+            <p className="hint">Deletion becomes permanent after the Undo period.</p>
           </section>
         )}
       </div>
@@ -484,7 +547,9 @@ function Basket({ user, ids, back, remove, flash }) {
         {d && d.items.length === 0 && <p className="empty">Nothing selected yet. Tap the circle on a model in {api.SHOW_STOCK ? 'Stock' : 'Gallery'} to add it here.</p>}
         {d && d.items.map((i) => (
           <div className="brow" key={i.key}>
-            <div className="mini" style={{ backgroundImage: i.bg }} />
+            <div className="mini" style={{ backgroundImage: i.imageUrl ? undefined : i.bg }}>
+              {i.imageUrl && <img className="mini-image" src={i.imageUrl} width={56} height={56} alt="" loading="lazy" decoding="async" />}
+            </div>
             <div><div className="name">{i.name}</div><p className="sub">{i.size}</p>{api.SHOW_STOCK ? <Tag tone={i.label.tone}>{i.label.text}</Tag> : (i.price > 0 && <p className="sub">{rupees(i.price)}</p>)}</div>
             <button aria-label={'Remove ' + i.name} onClick={() => remove(i.modelId, i.photoId)}>✕</button>
           </div>
@@ -560,7 +625,8 @@ function NewModel({ user, back, done }) {
         <span className="label">Photos ({photos.length}). The first one is the cover.</span>
         <div className="shots">
           {photos.map((p, i) => (
-            <div className="shot" key={p.url} style={{ backgroundImage: 'url("' + p.url + '")' }}>
+            <div className="shot" key={p.url}>
+              <Photo photo={p} width={72} height={72} />
               <button aria-label={'Remove photo ' + (i + 1)} disabled={saving} onClick={() => setPhotos(photos.filter((_, j) => j !== i))}>✕</button>
             </div>
           ))}
@@ -601,6 +667,9 @@ export default function App() {
   const [sel, setSel] = useState([]);
   const [ok, setOk] = useState(false);
   const [toast, setToast] = useState(null);
+  const [undoActions, setUndoActions] = useState([]);
+  const [undoingToken, setUndoingToken] = useState(null);
+  const undoTimers = useRef(new Map());
   const toastTimer = useRef(null);
   const flash = (text, tone = 'ok') => {
     clearTimeout(toastTimer.current);
@@ -612,6 +681,39 @@ export default function App() {
     const t = setInterval(() => { if (!api.session.get()) setUser(null); }, 60000);
     return () => clearInterval(t);
   }, []);
+  useEffect(() => {
+    if (!user || !api.can.editModels(user)) return undefined;
+    let active = true;
+    api.listPendingModelUndo(user).then((pending) => {
+      if (!active) return;
+      const actions = pending.map((action) => ({
+        token: action.id,
+        label: {
+          update: 'Model details updated',
+          photo_add: 'Photos added',
+          photo_remove: 'Photo removed',
+          delete: `Deleted ${action.modelName || 'model'}`,
+        }[action.action] || 'Model changed',
+        modelId: Number(action.modelId),
+        expiresAt: action.expiresAt,
+      })).filter((action) => action.expiresAt > Date.now());
+      setUndoActions((current) => {
+        const existing = new Set(current.map((action) => action.token));
+        return [...current, ...actions.filter((action) => !existing.has(action.token))];
+      });
+      for (const action of actions) {
+        if (undoTimers.current.has(action.token)) continue;
+        const timer = setTimeout(() => {
+          setUndoActions((current) => current.filter((item) => item.token !== action.token));
+          undoTimers.current.delete(action.token);
+        }, Math.max(0, action.expiresAt - Date.now()));
+        undoTimers.current.set(action.token, timer);
+      }
+    }).catch((error) => {
+      if (active) flash(error.message, 'err');
+    });
+    return () => { active = false; };
+  }, [user]);
   const toggle = (modelId, photoId = null) =>
     setSel((s) => {
       const match = (x) => x.modelId === modelId && (photoId === null ? true : x.photoId === photoId);
@@ -620,7 +722,16 @@ export default function App() {
       return [...s, { modelId, photoId }];
     });
   const onLogin = (u, wasSetup) => { setUser(u); flash(wasSetup ? `Owner account created for ${u.name}` : `Signed in as ${u.name}`); };
-  const logout = () => { api.logout(); setUser(null); setSel([]); setScr({ name: 'list' }); flash('Signed out'); };
+  const logout = () => {
+    api.logout();
+    undoTimers.current.forEach(clearTimeout);
+    undoTimers.current.clear();
+    setUndoActions([]);
+    setUser(null);
+    setSel([]);
+    setScr({ name: 'list' });
+    flash('Signed out');
+  };
   const home = () => setScr({ name: 'list' });
   if (!ok) return <div className="app"><div className="loading" role="status"><span className="spin" aria-hidden="true" />Loading…</div></div>;
   if (!user) return (
@@ -630,6 +741,29 @@ export default function App() {
     </div>
   );
   const go = (name) => setScr({ name });
+  const addUndo = (token, label, modelId) => {
+    if (!token) return;
+    setUndoActions((current) => [...current, { token, label, modelId }]);
+    undoTimers.current.set(token, setTimeout(() => {
+      setUndoActions((current) => current.filter((action) => action.token !== token));
+      undoTimers.current.delete(token);
+    }, 18_000));
+  };
+  const undo = (action) => {
+    setUndoingToken(action.token);
+    api.undoModelAction(user, action.token).then(
+      () => {
+        clearTimeout(undoTimers.current.get(action.token));
+        undoTimers.current.delete(action.token);
+        setUndoActions((current) => current.filter((x) => x.token !== action.token));
+        setScr({ name: 'model', id: action.modelId, returnTo: 'manage' });
+        flash('Action undone');
+      },
+      (error) => {
+        flash(error.message, 'err');
+      }
+    ).finally(() => setUndoingToken(null));
+  };
   const tab = { list: 'list', basket: 'basket', menu: 'menu' }[scr.name];
   return (
     <div className="app">
@@ -639,10 +773,12 @@ export default function App() {
         <Model
           user={user}
           id={scr.id}
-          back={home}
+          back={scr.returnTo === 'manage' ? () => go('manage') : home}
           sel={sel}
           toggle={toggle}
           flash={flash}
+          addUndo={addUndo}
+          onDeleted={() => go('manage')}
           share={(id, photoId) => {
             if (photoId !== null) setSel([{ modelId: id, photoId }]);
             go('basket');
@@ -651,9 +787,22 @@ export default function App() {
       )}
       {scr.name === 'basket' && <Basket user={user} ids={sel} remove={toggle} flash={flash} />}
       {scr.name === 'menu' && <Menu user={user} logout={logout} go={go} />}
+      {scr.name === 'manage' && <ManageModels user={user} back={() => go('menu')} open={(id) => setScr({ name: 'model', id, returnTo: 'manage' })} />}
       {scr.name === 'log' && <LogScreen user={user} back={() => go('menu')} />}
       {scr.name === 'users' && <UsersScreen user={user} back={() => go('menu')} flash={flash} />}
       {toast && <div className={'toast ' + toast.tone} role="status">{toast.text}</div>}
+      {undoActions.length > 0 && (
+        <div className="toast undo-toast" role="status" aria-label="Recent model changes">
+          {[...undoActions].reverse().map((action) => (
+            <div className="undo-row" key={action.token}>
+              <span>{action.label}</span>
+              <button disabled={undoingToken === action.token} onClick={() => undo(action)}>
+                {undoingToken === action.token ? 'Undoing…' : 'Undo'}
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
       {tab && <Nav tab={tab} go={go} count={sel.length} />}
     </div>
   );

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import * as api from './api';
 import { Top } from './ui';
 
@@ -10,6 +10,7 @@ const when = (t) => new Date(t).toLocaleString('en-IN', { day: 'numeric', month:
 export function Menu({ user, logout, go }) {
   const until = new Date(api.sessionExpiry()).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
   const rows = [
+    api.can.editModels(user) && ['manage', 'Manage models', 'Find a model, update its details, and manage its photos'],
     api.can.viewLog(user) && ['log', 'Activity log', 'Who did what, and when'],
     api.can.createModel(user) && ['new', 'New model', 'Add a model with photos'],
     api.can.manageUsers(user) && ['users', 'Users and roles', 'Logins, roles and PINs'],
@@ -47,17 +48,70 @@ export function Menu({ user, logout, go }) {
   );
 }
 
+export function ManageModels({ user, back, open }) {
+  const [q, setQ] = useState('');
+  const [items, setItems] = useState([]);
+  const [next, setNext] = useState(null);
+  const [err, setErr] = useState('');
+  const [loading, setLoading] = useState(false);
+  const searchRequest = useRef(0);
+
+  const load = (cursor = 0, append = false) => {
+    const requestId = ++searchRequest.current;
+    setLoading(true);
+    setErr('');
+    api.listModels({ q, cat: 'All', avail: 'any', cursor, limit: 40, showHidden: true }).then(
+      (result) => {
+        if (requestId !== searchRequest.current) return;
+        setItems((current) => append ? [...current, ...result.items] : result.items);
+        setNext(result.next);
+      },
+      (error) => { if (requestId === searchRequest.current) setErr(error.message); }
+    ).finally(() => { if (requestId === searchRequest.current) setLoading(false); });
+  };
+  useEffect(() => { load(); }, [q]);
+
+  return (
+    <>
+      <Top user={user} title="Manage models" back={back} />
+      <div className="scroll">
+        <label className="sub" htmlFor="manage-model-search">Search existing models</label>
+        <input id="manage-model-search" className="field" placeholder="Search models" value={q} onChange={(e) => setQ(e.target.value)} />
+        {err && <p className="err" role="alert">{err}</p>}
+        {!items.length && !loading && <p className="empty">No models match your search.</p>}
+        {items.map((model) => (
+          <section className="panel" key={model.id}>
+            <div className="row" style={{ marginTop: 0 }}>
+              <div>
+                <p className="name">{model.name}</p>
+                <p className="sub">{model.category} · {model.size} · {model.photos?.length || 0} photos</p>
+              </div>
+              {model.hidden && <span className="tag grey">Hidden</span>}
+            </div>
+            <button className="btn primary" style={{ width: '100%', marginTop: 12 }} onClick={() => open(model.id)}>
+              Select model
+            </button>
+          </section>
+        ))}
+        {loading && <p className="hint" role="status">Loading models…</p>}
+        {next !== null && <button className="btn" style={{ width: '100%' }} disabled={loading} onClick={() => load(next, true)}>Show more models</button>}
+      </div>
+    </>
+  );
+}
+
 // ---------- Activity log (Owner and Admin) ----------
 const GROUPS = {
   All: null,
   Stock: ['add_stock', 'status', 'made_to_order'],
   Shares: ['share'],
-  Models: ['create_model', 'update_model'],
+  Models: ['create_model', 'update_model', 'delete_model', 'undo_model_action'],
   Users: ['login', 'user_add', 'user_active', 'user_roles', 'user_pin'],
 };
 const LABEL = {
   login: 'Signed in', add_stock: 'Added stock', status: 'Changed status', made_to_order: 'Made-to-order switch',
   share: 'Tapped Share', create_model: 'Created model', update_model: 'Edited model',
+  delete_model: 'Deleted model', undo_model_action: 'Undid model change',
   user_add: 'Added user', user_active: 'Changed access', user_roles: 'Changed roles', user_pin: 'Reset PIN',
 };
 const detail = (e) => {
@@ -69,6 +123,8 @@ const detail = (e) => {
     case 'share': return d.models.length + (d.models.length === 1 ? ' model' : ' models');
     case 'create_model': return d.model;
     case 'update_model': return d.model + ': ' + d.field + ' ' + d.from + ' → ' + d.to;
+    case 'delete_model':
+    case 'undo_model_action': return d.model;
     case 'user_add': return '@' + d.user + ' (' + d.roles.join(', ') + ')';
     case 'user_active': return '@' + d.user + ': ' + (d.active ? 'enabled' : 'disabled');
     case 'user_roles': return '@' + d.user + ': ' + d.roles.join(', ');

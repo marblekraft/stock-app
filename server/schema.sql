@@ -27,11 +27,13 @@ CREATE TABLE IF NOT EXISTS models (
   ratio_w INTEGER NOT NULL DEFAULT 3,
   ratio_h INTEGER NOT NULL DEFAULT 4,
   hidden BOOLEAN NOT NULL DEFAULT FALSE,
+  deleted_at TIMESTAMPTZ,
   created_by INTEGER REFERENCES users(id),
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 ALTER TABLE models ADD COLUMN IF NOT EXISTS hidden BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE models ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ;
 ALTER TABLE models ALTER COLUMN price DROP NOT NULL;
 ALTER TABLE models DROP CONSTRAINT IF EXISTS models_price_check;
 ALTER TABLE models ADD CONSTRAINT models_price_check CHECK (price IS NULL OR price > 0);
@@ -43,7 +45,11 @@ CREATE TABLE IF NOT EXISTS model_photos (
   w INTEGER NOT NULL,
   h INTEGER NOT NULL,
   mime_type TEXT NOT NULL DEFAULT 'image/jpeg',
-  data BYTEA NOT NULL,
+  data BYTEA,
+  url TEXT,
+  preview BYTEA,
+  preview_url TEXT,
+  deleted_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -92,3 +98,19 @@ CREATE TRIGGER photos_touch_model AFTER INSERT OR UPDATE ON model_photos
 
 -- photo previews (added by patch-i)
 ALTER TABLE model_photos ADD COLUMN IF NOT EXISTS preview BYTEA;
+ALTER TABLE model_photos ADD COLUMN IF NOT EXISTS url TEXT;
+ALTER TABLE model_photos ADD COLUMN IF NOT EXISTS preview_url TEXT;
+ALTER TABLE model_photos ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ;
+ALTER TABLE model_photos ALTER COLUMN data DROP NOT NULL;
+ALTER TABLE model_photos ALTER COLUMN preview DROP NOT NULL;
+
+CREATE TABLE IF NOT EXISTS model_undo (
+  id UUID PRIMARY KEY,
+  model_id INTEGER NOT NULL,
+  action TEXT NOT NULL CHECK (action IN ('update', 'photo_add', 'photo_remove', 'delete')),
+  payload JSONB NOT NULL,
+  expires_at TIMESTAMPTZ NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+ALTER TABLE model_undo ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+CREATE INDEX IF NOT EXISTS idx_model_undo_expires_at ON model_undo(expires_at);

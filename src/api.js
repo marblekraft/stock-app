@@ -147,6 +147,9 @@ export const art = ([rw, rh]) => {
 
 export const photoBg = (p) => `url("${p.url}")`;
 export const cover = (m) => (m.photos && m.photos.length ? photoBg(m.photos[0]) : art(m.ratio));
+export const photoUrl = (p) => p?.url || '';
+export const photoPreviewUrl = (p) => p?.previewUrl || photoUrl(p);
+export const coverPhoto = (m) => m.photos?.[0] || null;
 
 // ---- reading ----
 export const listModels = STATIC_MODE
@@ -164,6 +167,24 @@ export const listModels = STATIC_MODE
     };
 
 export const getModel = STATIC_MODE ? staticStore.getModel : (id) => request(`/api/models/${id}`);
+export const undoModelAction = STATIC_MODE
+  ? staticStore.undoModelAction
+  : (_u, token) => request(`/api/models/undo/${token}`, { method: 'POST' });
+export const listPendingModelUndo = STATIC_MODE
+  ? staticStore.listPendingUndo
+  : async () => {
+      const { items } = await request('/api/models/undo');
+      return items.map((item) => ({
+        id: item.id,
+        modelId: item.model_id,
+        action: item.action,
+        modelName: item.model_name,
+        expiresAt: new Date(item.expires_at).getTime(),
+      }));
+    };
+export const deleteModel = STATIC_MODE
+  ? staticStore.deleteModel
+  : (_u, id) => request(`/api/models/${id}`, { method: 'DELETE' });
 
 // ---- changing ----
 export const addStock = STATIC_MODE
@@ -203,6 +224,9 @@ export const prepareShare = async (entries) => {
       price: m.price,
       label: labelFor(m),
       bg: photo ? photoBg(photo) : art(m.ratio),
+      imageUrl: photo ? photoPreviewUrl(photo) : '',
+      w: photo?.w || m.ratio[0],
+      h: photo?.h || m.ratio[1],
     };
   });
   return { items, notReady: items.filter((i) => i.label.tone !== 'green').length };
@@ -225,8 +249,7 @@ export const createModel = STATIC_MODE
       if (f.price !== null && f.price !== undefined && String(f.price).trim() !== '') {
         fd.append('price', String(f.price));
       }
-      fd.append('photoDims', JSON.stringify((f.photos || []).map((p) => ({ w: p.w, h: p.h }))));
-      (f.photos || []).forEach((p, idx) => fd.append('photos', p.blob, `photo-${idx}.jpg`));
+      (f.photos || []).forEach((p, idx) => fd.append('photos', p.blob, `photo-${idx}.${p.blob.type === 'image/webp' ? 'webp' : 'jpg'}`));
       return request('/api/models', { method: 'POST', body: fd });
     };
 
@@ -246,7 +269,9 @@ export const shareFiles = STATIC_MODE
         const res = await fetch(photo.url);
         if (!res.ok) continue;
         const blob = await res.blob();
-        out.push(new File([blob], `${m.name}.jpg`, { type: blob.type || 'image/jpeg' }));
+        const type = blob.type || 'image/jpeg';
+        const extension = type === 'image/webp' ? 'webp' : 'jpg';
+        out.push(new File([blob], `${m.name}.${extension}`, { type }));
       }
       return out;
     };
@@ -261,8 +286,7 @@ export const addPhotos = STATIC_MODE
   ? staticStore.addPhotos
   : (_u, mid, photos) => {
       const fd = new FormData();
-      fd.append('photoDims', JSON.stringify((photos || []).map((p) => ({ w: p.w, h: p.h }))));
-      (photos || []).forEach((p, idx) => fd.append('photos', p.blob, `photo-${idx}.jpg`));
+      (photos || []).forEach((p, idx) => fd.append('photos', p.blob, `photo-${idx}.${p.blob.type === 'image/webp' ? 'webp' : 'jpg'}`));
       return request(`/api/models/${mid}/photos`, { method: 'POST', body: fd });
     };
 

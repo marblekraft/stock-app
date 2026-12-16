@@ -8,6 +8,11 @@
     "server": "node server/index.js",
     "dev:all": "concurrently \"npm run server\" \"npm run dev\"",
     "db:init": "node -e \"import('dotenv/config').then(()=>import('./server/seed.js')).then(async m=>{await m.ensureSchema();await m.seedIfEmpty();process.exit(0)})\"",
+    "import:scan": "node scripts/import-stock.mjs --scan",
+    "import:upload": "node scripts/import-stock.mjs --upload",
+    "photos:report": "node scripts/migrate-model-photos.mjs --report",
+    "photos:migrate": "node scripts/migrate-model-photos.mjs --apply",
+    "photos:clear-legacy": "node scripts/migrate-model-photos.mjs --clear-legacy",
     "test": "node --test server/tests/*.test.js",
     "build": "vite build",
     "preview": "vite preview"
@@ -25,6 +30,7 @@
   "devDependencies": {
     "@vitejs/plugin-react": "^4.3.1",
     "concurrently": "^10.1.0",
+    "heic-convert": "^2.1.0",
     "vite": "^5.4.0"
   }
 }

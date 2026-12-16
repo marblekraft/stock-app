@@ -1,4 +1,4 @@
-// Shrinks a photo on the phone before it is saved: longest side 2000 px, JPEG.
+// Shrinks a photo on the phone before it is saved: longest side 2000 px, WebP.
 // Re-drawing the picture also drops hidden data such as the location.
 export async function shrink(file, max = 2000) {
   let bmp;
@@ -14,6 +14,7 @@ export async function shrink(file, max = 2000) {
   c.width = w;
   c.height = h;
   c.getContext('2d').drawImage(bmp, 0, 0, w, h);
-  const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.85));
+  const blob = await new Promise((resolve) => c.toBlob(resolve, 'image/webp', 0.82));
+  if (!blob) throw new Error('Could not encode photo');
   return { blob, w, h, url: URL.createObjectURL(blob) };
 }

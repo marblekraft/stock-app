@@ -53,7 +53,7 @@ test('staticStore supports first-run owner setup when no env owner is set', asyn
   });
   assert.equal(created.name, 'Ganesh');
 
-  const updated = await store.updateModel(owner, created.id, {
+  const { model: updated, undoToken } = await store.updateModel(owner, created.id, {
     name: 'Ganesh Ji',
     size: '3 ft',
     material: 'Marble Dust',
@@ -62,4 +62,35 @@ test('staticStore supports first-run owner setup when no env owner is set', asyn
   });
   assert.equal(updated.name, 'Ganesh Ji');
   assert.equal(updated.hidden, true);
+  assert.ok(undoToken);
+
+  const updatedAgain = await store.updateModel(owner, created.id, { name: 'Ganesh latest' });
+  await assert.rejects(() => store.undoModelAction(owner, undoToken), /Undo the latest change/);
+  await store.undoModelAction(owner, updatedAgain.undoToken);
+  assert.equal((await store.getModel(created.id)).name, 'Ganesh Ji');
+  await store.undoModelAction(owner, undoToken);
+  const restored = await store.getModel(created.id);
+  assert.equal(restored.name, 'Ganesh');
+  assert.equal(restored.hidden, false);
+
+  const added = await store.addPhotos(owner, created.id, [
+    { blob: new Blob(['extra'], { type: 'image/jpeg' }), w: 300, h: 400, url: 'blob:2' },
+  ]);
+  assert.equal(added.model.photos.length, 2);
+  await store.undoModelAction(owner, added.undoToken);
+  assert.equal((await store.getModel(created.id)).photos.length, 1);
+
+  const removed = await store.removePhoto(owner, created.id, created.photos[0].id);
+  assert.equal(removed.model.photos.length, 0);
+  await store.undoModelAction(owner, removed.undoToken);
+  assert.equal((await store.getModel(created.id)).photos.length, 1);
+
+  const deleted = await store.deleteModel(owner, created.id);
+  assert.equal((await store.listModels()).total, 0);
+  const pending = await store.listPendingUndo(owner);
+  assert.ok(pending.some((action) => action.id === deleted.undoToken));
+  const sales = { name: 'Sales', username: 'sales', roles: ['sales'] };
+  await assert.rejects(() => store.undoModelAction(sales, deleted.undoToken), /Only the Owner or Admin/);
+  await store.undoModelAction(owner, deleted.undoToken);
+  assert.equal((await store.getModel(created.id)).name, 'Ganesh');
 });

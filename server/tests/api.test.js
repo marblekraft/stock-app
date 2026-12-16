@@ -2,14 +2,45 @@ import 'dotenv/config';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import sharp from 'sharp';
 import { ensureSchema, seedIfEmpty } from '../seed.js';
 import { createApp } from '../app.js';
 import { pool, query } from '../db.js';
 
 let server;
 let baseUrl;
+const realFetch = globalThis.fetch;
+const storageObjects = new Map();
+const storageUrl = 'https://storage.test';
 
 test.before(async () => {
+  process.env.SUPABASE_URL = storageUrl;
+  process.env.SUPABASE_SERVICE_ROLE_KEY = 'test-service-role-key';
+  process.env.SUPABASE_STORAGE_BUCKET = 'product-images';
+  globalThis.fetch = async (input, options = {}) => {
+    const url = new URL(typeof input === 'string' || input instanceof URL ? input : input.url);
+    if (url.origin !== storageUrl) return realFetch(input, options);
+
+    const method = options.method || 'GET';
+    const uploadPrefix = '/storage/v1/object/product-images/';
+    const publicPrefix = '/storage/v1/object/public/product-images/';
+    if (method === 'POST' && url.pathname.startsWith(uploadPrefix)) {
+      storageObjects.set(decodeURIComponent(url.pathname.slice(uploadPrefix.length)), Buffer.from(options.body));
+      return new Response('{}', { status: 200 });
+    }
+    if (method === 'DELETE' && url.pathname === '/storage/v1/object/product-images') {
+      const { prefixes } = JSON.parse(options.body);
+      prefixes.forEach((key) => storageObjects.delete(key));
+      return new Response('{}', { status: 200 });
+    }
+    if (url.pathname.startsWith(publicPrefix)) {
+      const image = storageObjects.get(decodeURIComponent(url.pathname.slice(publicPrefix.length)));
+      return image
+        ? new Response(image, { status: 200, headers: { 'Content-Type': 'image/webp' } })
+        : new Response('', { status: 404 });
+    }
+    return new Response('', { status: 404 });
+  };
   await ensureSchema();
   await seedIfEmpty();
   server = http.createServer(createApp());
@@ -19,8 +50,9 @@ test.before(async () => {
 });
 
 test.after(async () => {
-  await new Promise((resolve) => server.close(resolve));
+  if (server) await new Promise((resolve) => server.close(resolve));
   await pool.end();
+  globalThis.fetch = realFetch;
 });
 
 async function apiJson(path, opts = {}) {
@@ -30,6 +62,9 @@ async function apiJson(path, opts = {}) {
 }
 
 test('health check, login, role permissions, model CRUD, and user management', async () => {
+  assert.equal(pool.options.max, 1);
+  assert.equal(pool.options.idleTimeoutMillis, 10_000);
+
   const health = await apiJson('/api/health');
   assert.equal(health.status, 200);
   assert.equal(health.body.ok, true);
@@ -68,24 +103,51 @@ test('health check, login, role permissions, model CRUD, and user management', a
   assert.equal(list.status, 200);
   assert.equal(list.body.items.length, 5);
   assert.ok(list.body.total >= 30);
+  assert.equal((await fetch(`${baseUrl}/api/models?limit=5`, { headers: ownerAuth })).headers.get('cache-control'), 'private, no-store');
 
   // Create model with photo blob, verify photo fetch, edit price & hidden, and verify Sales cannot see hidden
+  const image = await sharp({
+    create: { width: 40, height: 50, channels: 3, background: { r: 220, g: 180, b: 140 } },
+  }).jpeg().toBuffer();
   const fd = new FormData();
   fd.append('name', '__Test_Model__');
   fd.append('category', 'Murti');
   fd.append('size', '2 ft');
   fd.append('material', 'Natural Marble');
   fd.append('price', '15000');
-  fd.append('photoDims', JSON.stringify([{ w: 400, h: 500 }]));
-  fd.append('photos', new Blob([Buffer.from([0xff, 0xd8, 0xff, 0xd9])], { type: 'image/jpeg' }), 'test.jpg');
+  fd.append('photos', new Blob([image], { type: 'image/jpeg' }), 'test.jpg');
 
   const created = await apiJson('/api/models', { method: 'POST', headers: ownerAuth, body: fd });
   assert.equal(created.status, 201);
   assert.equal(created.body.photos.length, 1);
+  assert.match(created.body.photos[0].url, /^https:\/\/storage\.test\/storage\/v1\/object\/public\/product-images\//);
+  assert.match(created.body.photos[0].previewUrl, /^https:\/\/storage\.test\/storage\/v1\/object\/public\/product-images\//);
 
-  const photoRes = await fetch(`${baseUrl}${created.body.photos[0].url}`);
-  assert.equal(photoRes.status, 200);
-  assert.equal(photoRes.headers.get('content-type'), 'image/jpeg');
+  const photoRes = await fetch(`${baseUrl}/api/photos/${created.body.photos[0].id}`, {
+    headers: ownerAuth,
+    redirect: 'manual',
+  });
+  const storedPhotoRes = await fetch(created.body.photos[0].url);
+  const storedPreviewRes = await fetch(created.body.photos[0].previewUrl);
+  assert.equal(storedPhotoRes.status, 200);
+  assert.equal(storedPhotoRes.headers.get('content-type'), 'image/webp');
+  assert.equal(storedPreviewRes.status, 200);
+  assert.equal(storedPreviewRes.headers.get('content-type'), 'image/webp');
+  assert.equal(photoRes.status, 302);
+  assert.equal(photoRes.headers.get('location'), created.body.photos[0].url);
+  assert.equal(storageObjects.size, 2);
+
+  const addPhotoForm = new FormData();
+  addPhotoForm.append('photos', new Blob([image], { type: 'image/jpeg' }), 'extra.jpg');
+  const addedPhotos = await apiJson(`/api/models/${created.body.id}/photos`, {
+    method: 'POST',
+    headers: ownerAuth,
+    body: addPhotoForm,
+  });
+  assert.equal(addedPhotos.status, 200);
+  assert.equal(addedPhotos.body.model.photos.length, 2);
+  assert.ok(addedPhotos.body.undoToken);
+  assert.equal(storageObjects.size, 4);
 
   const updated = await apiJson(`/api/models/${created.body.id}`, {
     method: 'PATCH',
@@ -93,14 +155,49 @@ test('health check, login, role permissions, model CRUD, and user management', a
     body: JSON.stringify({ price: 18500, hidden: true }),
   });
   assert.equal(updated.status, 200);
-  assert.equal(updated.body.price, 18500);
-  assert.equal(updated.body.hidden, true);
+  assert.equal(updated.body.model.price, 18500);
+  assert.equal(updated.body.model.hidden, true);
+  assert.ok(updated.body.undoToken);
+  assert.equal((await apiJson(`/api/models/undo/${addedPhotos.body.undoToken}`, { method: 'POST', headers: ownerAuth })).status, 409);
 
   const salesHiddenSearch = await apiJson('/api/models?q=__Test_Model__&showHidden=true', { headers: salesAuth });
   assert.equal(salesHiddenSearch.body.total, 0);
 
   const ownerHiddenSearch = await apiJson('/api/models?q=__Test_Model__&showHidden=true', { headers: ownerAuth });
   assert.equal(ownerHiddenSearch.body.total, 1);
+
+  const deletedPhoto = await apiJson(`/api/models/${created.body.id}/photos/${created.body.photos[0].id}`, {
+    method: 'DELETE',
+    headers: ownerAuth,
+  });
+  assert.equal(deletedPhoto.status, 200);
+  assert.equal(deletedPhoto.body.model.photos.length, 1);
+  assert.ok(deletedPhoto.body.undoToken);
+  assert.equal(storageObjects.size, 4);
+
+  const restoredPhoto = await apiJson(`/api/models/undo/${deletedPhoto.body.undoToken}`, {
+    method: 'POST',
+    headers: ownerAuth,
+  });
+  assert.equal(restoredPhoto.status, 200);
+  assert.equal(restoredPhoto.body.model.photos.length, 2);
+
+  const expiredPhoto = await apiJson(`/api/models/${created.body.id}/photos/${created.body.photos[0].id}`, {
+    method: 'DELETE',
+    headers: ownerAuth,
+  });
+  assert.equal(expiredPhoto.status, 200);
+  await query("UPDATE model_undo SET expires_at = NOW() - INTERVAL '1 second' WHERE id = $1", [expiredPhoto.body.undoToken]);
+  await new Promise((resolve) => setTimeout(resolve, 1200));
+  assert.equal(storageObjects.size, 2);
+  assert.equal((await apiJson(`/api/models/undo/${expiredPhoto.body.undoToken}`, { method: 'POST', headers: ownerAuth })).status, 410);
+
+  const deletedLastPhoto = await apiJson(
+    `/api/models/${created.body.id}/photos/${created.body.photos[1].id}`,
+    { method: 'DELETE', headers: ownerAuth }
+  );
+  assert.equal(deletedLastPhoto.status, 200);
+  assert.equal(deletedLastPhoto.body.model.photos.length, 0);
 
   const added = await apiJson(`/api/models/${created.body.id}/pieces`, {
     method: 'POST',
@@ -125,7 +222,37 @@ test('health check, login, role permissions, model CRUD, and user management', a
   });
   assert.equal(disabled.status, 200);
 
+  const forbiddenDelete = await apiJson(`/api/models/${created.body.id}`, {
+    method: 'DELETE',
+    headers: salesAuth,
+  });
+  assert.equal(forbiddenDelete.status, 403);
+
+  const deletedModel = await apiJson(`/api/models/${created.body.id}`, {
+    method: 'DELETE',
+    headers: ownerAuth,
+  });
+  assert.equal(deletedModel.status, 200);
+  assert.equal((await apiJson(`/api/models/${created.body.id}`, { headers: ownerAuth })).status, 404);
+  const restoredModel = await apiJson(`/api/models/undo/${deletedModel.body.undoToken}`, {
+    method: 'POST',
+    headers: ownerAuth,
+  });
+  assert.equal(restoredModel.status, 200);
+  assert.equal(restoredModel.body.model.id, created.body.id);
+
+  const finalDelete = await apiJson(`/api/models/${created.body.id}`, {
+    method: 'DELETE',
+    headers: ownerAuth,
+  });
+  assert.equal(finalDelete.status, 200);
+  await query("UPDATE model_undo SET expires_at = NOW() - INTERVAL '1 second' WHERE model_id = $1", [created.body.id]);
+  await new Promise((resolve) => setTimeout(resolve, 1200));
+  assert.equal((await apiJson(`/api/models/${created.body.id}`, { headers: ownerAuth })).status, 404);
+  assert.equal(storageObjects.size, 0);
+
   // Clean up test rows
+  await query('DELETE FROM model_undo WHERE model_id = $1', [created.body.id]);
   await query('DELETE FROM models WHERE id = $1', [created.body.id]);
   await query('DELETE FROM users WHERE username = $1', ['__test_user__']);
   await query(`DELETE FROM activity_log WHERE detail->>'model' = '__Test_Model__' OR detail->>'user' = '__test_user__' OR action = 'login'`);
