@@ -110,7 +110,7 @@ h1{margin:0;font-size:26px;font-weight:600}
 .scroll.list{padding-bottom:96px}
 .field{background:#fff;border:1px solid var(--line2)}
 .card{background:#fff;border:1px solid var(--line);border-radius:14px;padding:8px}
-.card .thumb{border-radius:8px}
+.card .thumb{border-radius:8px;aspect-ratio:3/4;min-height:0;flex:none;position:relative;overflow:hidden}
 .bar{flex:none;background:#fff}
 .nav{flex:none;display:flex;height:64px;background:#fff;border-top:1px solid var(--line)}
 .nav button{flex:1;border:0;background:transparent;color:var(--muted);font-size:12px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;box-shadow:inset 0 2px 0 transparent}
@@ -136,5 +136,6 @@ h1{margin:0;font-size:26px;font-weight:600}
 .totop .ring{position:absolute;inset:0}
 .totop .arrow{position:relative}
 .thumb img,.hero img{display:block;width:100%;height:100%;object-fit:cover;border-radius:inherit}
+.thumb img{position:absolute;inset:0;object-fit:contain}
 .stripimg img,.shot img,.mini img{display:block;width:100%;height:100%;object-fit:cover;border-radius:inherit}
 .viewer-photo{display:block;width:100%;height:100%;object-fit:contain;border-radius:8px}
