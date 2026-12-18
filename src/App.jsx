@@ -317,7 +317,7 @@ function Model({ user, id, back, sel, toggle, share, flash, addUndo, onDeleted }
     setErr('');
     setBusy(true);
     try {
-      const out = await Promise.all(files.map((x) => shrink(x, 2000, !api.STATIC_MODE)));
+      const out = await Promise.all(files.map((x) => shrink(x)));
       const result = await api.addPhotos(user, m.id, out);
       addUndo(result.undoToken, `Added ${out.length} ${out.length === 1 ? 'photo' : 'photos'}`, m.id);
       await load();
@@ -608,7 +608,7 @@ function NewModel({ user, back, done }) {
     setBusy(true);
     setErr('');
     try {
-      const out = await Promise.all(files.map((x) => shrink(x, 2000, !api.STATIC_MODE)));
+      const out = await Promise.all(files.map((x) => shrink(x)));
       setPhotos((p) => [...p, ...out].slice(0, 12));
     } catch (x) {
       setErr(x.message || 'A photo could not be read. Try another one.');
@@ -652,7 +652,6 @@ function NewModel({ user, back, done }) {
           {photos.map((p, i) => (
             <div className="shot" key={p.url || `${p.fileName || 'photo'}-${i}`}>
               <Photo photo={p} width={72} height={72} />
-              {p.needsServerConversion && <span className="hint">HEIC — converts on upload</span>}
               <button aria-label={'Remove photo ' + (i + 1)} disabled={saving} onClick={() => setPhotos(photos.filter((_, j) => j !== i))}>✕</button>
             </div>
           ))}
