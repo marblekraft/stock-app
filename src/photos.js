@@ -8,7 +8,10 @@ async function decodeHeic(file) {
     const converted = await heic2any({ blob: file, toType: 'image/jpeg', quality: 0.92 });
     return Array.isArray(converted) ? converted[0] : converted;
   } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error);
+    const reason = error && typeof error === 'object' && typeof error.message === 'string'
+      ? error.message
+      : String(error);
+    if (error?.code === 1 && reason.includes('already browser readable')) return file;
     throw new Error(`Could not convert HEIC photo. Save it as JPEG and try again. ${reason}`);
   }
 }
