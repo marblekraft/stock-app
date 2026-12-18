@@ -16,25 +16,33 @@ async function decodeHeic(file) {
   }
 }
 
-export async function shrink(file, max = 2000) {
-  const source = isHeic(file) ? await decodeHeic(file) : file;
-  let bmp;
+export async function shrink(file, max = 2000, allowServerConversion = false) {
+  const heic = isHeic(file);
   try {
-    bmp = await createImageBitmap(source, { imageOrientation: 'from-image' });
-  } catch {
-    bmp = await createImageBitmap(source);
+    const source = heic ? await decodeHeic(file) : file;
+    let bmp;
+    try {
+      bmp = await createImageBitmap(source, { imageOrientation: 'from-image' });
+    } catch {
+      bmp = await createImageBitmap(source);
+    }
+    const k = Math.min(1, max / Math.max(bmp.width, bmp.height));
+    const w = Math.round(bmp.width * k);
+    const h = Math.round(bmp.height * k);
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    const context = c.getContext('2d');
+    if (!context) throw new Error('Could not prepare the photo for upload.');
+    context.drawImage(bmp, 0, 0, w, h);
+    bmp.close?.();
+    const blob = await new Promise((resolve) => c.toBlob(resolve, 'image/webp', 0.82));
+    if (!blob) throw new Error('Could not encode photo');
+    return { blob, w, h, url: URL.createObjectURL(blob) };
+  } catch (error) {
+    if (heic && allowServerConversion) {
+      return { blob: file, w: 0, h: 0, url: '', fileName: file.name, needsServerConversion: true };
+    }
+    throw error;
   }
-  const k = Math.min(1, max / Math.max(bmp.width, bmp.height));
-  const w = Math.round(bmp.width * k);
-  const h = Math.round(bmp.height * k);
-  const c = document.createElement('canvas');
-  c.width = w;
-  c.height = h;
-  const context = c.getContext('2d');
-  if (!context) throw new Error('Could not prepare the photo for upload.');
-  context.drawImage(bmp, 0, 0, w, h);
-  bmp.close?.();
-  const blob = await new Promise((resolve) => c.toBlob(resolve, 'image/webp', 0.82));
-  if (!blob) throw new Error('Could not encode photo');
-  return { blob, w, h, url: URL.createObjectURL(blob) };
 }

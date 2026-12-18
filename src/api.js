@@ -238,6 +238,12 @@ export const logShare = STATIC_MODE
       request('/api/share-log', { method: 'POST', body: JSON.stringify({ models: ids }) }).catch(() => {});
 
 // ---- creating models (Owner or Admin) ----
+const photoFilename = (photo, index) => {
+  if (photo.fileName || photo.blob.name) return photo.fileName || photo.blob.name;
+  const extension = photo.blob.type === 'image/webp' ? 'webp' : photo.blob.type === 'image/png' ? 'png' : 'jpg';
+  return `photo-${index}.${extension}`;
+};
+
 export const createModel = STATIC_MODE
   ? staticStore.createModel
   : (_u, f) => {
@@ -249,7 +255,7 @@ export const createModel = STATIC_MODE
       if (f.price !== null && f.price !== undefined && String(f.price).trim() !== '') {
         fd.append('price', String(f.price));
       }
-      (f.photos || []).forEach((p, idx) => fd.append('photos', p.blob, `photo-${idx}.${p.blob.type === 'image/webp' ? 'webp' : 'jpg'}`));
+      (f.photos || []).forEach((p, idx) => fd.append('photos', p.blob, photoFilename(p, idx)));
       return request('/api/models', { method: 'POST', body: fd });
     };
 
@@ -286,7 +292,7 @@ export const addPhotos = STATIC_MODE
   ? staticStore.addPhotos
   : (_u, mid, photos) => {
       const fd = new FormData();
-      (photos || []).forEach((p, idx) => fd.append('photos', p.blob, `photo-${idx}.${p.blob.type === 'image/webp' ? 'webp' : 'jpg'}`));
+      (photos || []).forEach((p, idx) => fd.append('photos', p.blob, photoFilename(p, idx)));
       return request(`/api/models/${mid}/photos`, { method: 'POST', body: fd });
     };
 

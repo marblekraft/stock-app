@@ -292,6 +292,14 @@ test('model API supports Tulsi Pot and named custom categories without a size', 
     missingMurtiSize.append('category', 'Murti');
     assert.equal((await apiJson('/api/models', { method: 'POST', headers: ownerAuth, body: missingMurtiSize })).status, 400);
 
+    const invalidHeic = new FormData();
+    invalidHeic.append('name', '__Invalid_HEIC__');
+    invalidHeic.append('category', 'Tulsi Pot');
+    invalidHeic.append('photos', new Blob(['not a HEIC image'], { type: 'image/heic' }), 'invalid.heic');
+    const invalidHeicResponse = await apiJson('/api/models', { method: 'POST', headers: ownerAuth, body: invalidHeic });
+    assert.equal(invalidHeicResponse.status, 400);
+    assert.equal(invalidHeicResponse.body.error, 'A picture could not be read');
+
     const image = await sharp({
       create: { width: 40, height: 50, channels: 3, background: { r: 220, g: 180, b: 140 } },
     }).jpeg().toBuffer();

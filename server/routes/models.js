@@ -75,6 +75,9 @@ const pictureType = (b) => {
   if (b.length > 12 && b.subarray(0, 4).toString('latin1') === 'RIFF' && b.subarray(8, 12).toString('latin1') === 'WEBP') return 'image/webp';
   return null;
 };
+const isHeicFile = (file) =>
+  /^image\/hei[cf](?:-sequence)?$/i.test(file.mimetype || '') || /\.(heic|heif)$/i.test(file.originalname || '');
+const uploadedPhotoType = (file) => pictureType(file.buffer) || (isHeicFile(file) ? 'image/heic' : null);
 
 // A small copy (600 px, JPEG) for lists. Turning the picture upright and re-saving it also drops hidden data such as the location.
 const makePreview = (buf) =>
@@ -283,11 +286,11 @@ router.post('/models', requireAuth, requireOwnerOrAdmin, upload.array('photos', 
     if (!size && category === 'Murti') return res.status(400).json({ error: 'Enter a size' });
     if (price !== null && !(price > 0)) return res.status(400).json({ error: 'Price must be greater than 0' });
     if (!files.length) return res.status(400).json({ error: 'Add at least one photo' });
-    const kinds = files.map((f) => pictureType(f.buffer));
-    if (kinds.some((k) => !k)) return res.status(400).json({ error: 'Only JPEG, PNG or WebP pictures are accepted' });
+    const kinds = files.map(uploadedPhotoType);
+    if (kinds.some((k) => !k)) return res.status(400).json({ error: 'Only JPEG, PNG, WebP or HEIC pictures are accepted' });
     let processed;
     try {
-      processed = await Promise.all(files.map((f) => processPhoto(f.buffer)));
+      processed = await Promise.all(files.map((f, index) => processPhoto(f.buffer, kinds[index])));
     } catch {
       return res.status(400).json({ error: 'A picture could not be read' });
     }
@@ -432,8 +435,8 @@ router.post('/models/:id/photos', requireAuth, requireOwnerOrAdmin, upload.array
     const modelId = Number(req.params.id);
     const files = req.files || [];
     if (!files.length) return res.status(400).json({ error: 'Add at least one photo' });
-    const kinds = files.map((f) => pictureType(f.buffer));
-    if (kinds.some((k) => !k)) return res.status(400).json({ error: 'Only JPEG, PNG or WebP pictures are accepted' });
+    const kinds = files.map(uploadedPhotoType);
+    if (kinds.some((k) => !k)) return res.status(400).json({ error: 'Only JPEG, PNG, WebP or HEIC pictures are accepted' });
 
     const modelResult = await query('SELECT id, name FROM models WHERE id = $1 AND deleted_at IS NULL', [modelId]);
     if (!modelResult.rows.length) return res.status(404).json({ error: 'Model not found' });
@@ -446,7 +449,7 @@ router.post('/models/:id/photos', requireAuth, requireOwnerOrAdmin, upload.array
 
     let processed;
     try {
-      processed = await Promise.all(files.slice(0, slots).map((f) => processPhoto(f.buffer)));
+      processed = await Promise.all(files.slice(0, slots).map((f, index) => processPhoto(f.buffer, kinds[index])));
     } catch {
       return res.status(400).json({ error: 'A picture could not be read' });
     }
