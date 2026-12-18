@@ -21,6 +21,8 @@ export function createApp() {
       contentSecurityPolicy: {
         directives: {
           ...helmet.contentSecurityPolicy.getDefaultDirectives(),
+          'script-src': ["'self'", "'wasm-unsafe-eval'"],
+          'worker-src': ["'self'", 'blob:'],
           'img-src': ["'self'", 'data:', 'blob:', ...(storageUrl ? [storageUrl] : [])],
           'connect-src': ["'self'", ...(storageUrl ? [storageUrl] : [])],
           'upgrade-insecure-requests': process.env.NODE_ENV === 'production' ? [] : null,

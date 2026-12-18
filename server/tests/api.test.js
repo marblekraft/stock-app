@@ -62,6 +62,13 @@ async function apiJson(path, opts = {}) {
   return { status: res.status, body };
 }
 
+test('security policy permits browser HEIC conversion workers', async () => {
+  const response = await fetch(`${baseUrl}/api/health`);
+  const policy = response.headers.get('content-security-policy');
+  assert.match(policy, /script-src 'self' 'wasm-unsafe-eval'/);
+  assert.match(policy, /worker-src 'self' blob:/);
+});
+
 test('health check, login, role permissions, model CRUD, and user management', async () => {
   assert.equal(pool.options.max, 1);
   assert.equal(pool.options.idleTimeoutMillis, 10_000);

@@ -457,7 +457,7 @@ function Model({ user, id, back, sel, toggle, share, flash, addUndo, onDeleted }
             {(m.photos?.length || 0) < 12 && (
               <label className="btn addphoto" style={{ marginTop: 4 }}>
                 {busy ? 'Uploading…' : '+ Add photos'}
-                <input className="vh" type="file" accept="image/*" multiple disabled={busy} onChange={pickMorePhotos} />
+                <input className="vh" type="file" accept="image/*,.heic,.heif" multiple disabled={busy} onChange={pickMorePhotos} />
               </label>
             )}
             <button
@@ -610,8 +610,8 @@ function NewModel({ user, back, done }) {
     try {
       const out = await Promise.all(files.map((x) => shrink(x)));
       setPhotos((p) => [...p, ...out].slice(0, 12));
-    } catch {
-      setErr('A photo could not be read. Try another one.');
+    } catch (x) {
+      setErr(x.message || 'A photo could not be read. Try another one.');
     }
     setBusy(false);
   };
@@ -656,7 +656,7 @@ function NewModel({ user, back, done }) {
             </div>
           ))}
         </div>
-        <label className="btn addphoto">+ Add photos<input className="vh" type="file" accept="image/*" multiple disabled={saving} onChange={pick} /></label>
+        <label className="btn addphoto">+ Add photos<input className="vh" type="file" accept="image/*,.heic,.heif" multiple disabled={saving} onChange={pick} /></label>
         {busy && <p className="hint">Preparing photos…</p>}
         {err && <p className="err" role="alert">{err}</p>}
       </div>
