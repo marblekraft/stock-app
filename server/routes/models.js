@@ -16,6 +16,7 @@ const upload = multer({
 const router = Router();
 const isId = (v) => /^\d{1,9}$/.test(v);
 const MODEL_UNDO_MS = 20_000;
+const MODEL_CATEGORIES = ['Murti', 'Mandir', 'Tulsi Pot'];
 router.param('id', (_req, res, next, v) => (isId(v) ? next() : res.status(400).json({ error: 'Invalid id' })));
 router.param('pid', (_req, res, next, v) => (isId(v) ? next() : res.status(400).json({ error: 'Invalid id' })));
 
@@ -221,7 +222,9 @@ router.get('/models', requireAuth, async (req, res, next) => {
     );
 
     const filtered = rows.filter((m) => {
-      const okCat = cat === 'All' || cat === m.category;
+      const okCat = cat === 'All' || (cat === 'Other'
+        ? !MODEL_CATEGORIES.includes(m.category)
+        : cat === m.category);
       const okAvail = avail === 'any' || (avail === 'in_stock' && m.in_stock_cnt > 0) || (avail === 'past' && m.in_stock_cnt === 0);
       return (showHidden || !m.hidden) && okCat && okAvail && m.name.toLowerCase().includes(q);
     });
@@ -267,7 +270,7 @@ router.get('/models/:id', requireAuth, async (req, res, next) => {
 router.post('/models', requireAuth, requireOwnerOrAdmin, upload.array('photos', 12), async (req, res, next) => {
   try {
     const name = String(req.body?.name || '').trim();
-    const category = String(req.body?.category || 'Murti');
+    const category = String(req.body?.category ?? 'Murti').trim();
     const size = String(req.body?.size || '').trim();
     const material = String(req.body?.material || 'Natural Marble');
     const rawPrice = req.body?.price;
@@ -275,9 +278,9 @@ router.post('/models', requireAuth, requireOwnerOrAdmin, upload.array('photos', 
     const files = req.files || [];
 
     if (!name) return res.status(400).json({ error: 'Enter a name' });
-    if (!['Murti', 'Mandir'].includes(category)) return res.status(400).json({ error: 'Category must be Murti or Mandir' });
+    if (!category || category.length > 40) return res.status(400).json({ error: 'Enter a category name (up to 40 characters)' });
     if (!['Natural Marble', 'Marble Dust'].includes(material)) return res.status(400).json({ error: 'Material must be Natural Marble or Marble Dust' });
-    if (!size) return res.status(400).json({ error: 'Enter a size' });
+    if (!size && category === 'Murti') return res.status(400).json({ error: 'Enter a size' });
     if (price !== null && !(price > 0)) return res.status(400).json({ error: 'Price must be greater than 0' });
     if (!files.length) return res.status(400).json({ error: 'Add at least one photo' });
     const kinds = files.map((f) => pictureType(f.buffer));
@@ -345,6 +348,10 @@ router.patch('/models/:id', requireAuth, requireOwnerOrAdmin, async (req, res, n
 
       const edits = [];
       const bad = (msg) => { const err = new Error(msg); err.status = 400; throw err; };
+      const nextCategory = category === undefined ? m.category : String(category ?? '').trim();
+      const nextSize = size === undefined ? m.size : String(size).trim();
+      if (!nextCategory || nextCategory.length > 40) bad('Enter a category name (up to 40 characters)');
+      if (!nextSize && nextCategory === 'Murti') bad('Enter a size');
       if (name !== undefined) {
         const v = String(name).trim();
         if (!v || v.length > 80) bad('Enter a name (up to 80 characters)');
@@ -352,12 +359,11 @@ router.patch('/models/:id', requireAuth, requireOwnerOrAdmin, async (req, res, n
       }
       if (size !== undefined) {
         const v = String(size).trim();
-        if (!v || v.length > 40) bad('Enter a size');
+        if (v.length > 40) bad('Enter a size');
         edits.push(['size', v]);
       }
       if (category !== undefined) {
-        if (!['Murti', 'Mandir'].includes(category)) bad('Category must be Murti or Mandir');
-        edits.push(['category', category]);
+        edits.push(['category', nextCategory]);
       }
       if (material !== undefined) {
         if (!['Natural Marble', 'Marble Dust'].includes(material)) bad('Material must be Natural Marble or Marble Dust');

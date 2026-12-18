@@ -84,7 +84,7 @@ export function ManageModels({ user, back, open }) {
             <div className="row" style={{ marginTop: 0 }}>
               <div>
                 <p className="name">{model.name}</p>
-                <p className="sub">{model.category} · {model.size} · {model.photos?.length || 0} photos</p>
+                <p className="sub">{model.category}{model.size && ` · ${model.size}`} · {model.photos?.length || 0} photos</p>
               </div>
               {model.hidden && <span className="tag grey">Hidden</span>}
             </div>

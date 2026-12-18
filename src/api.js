@@ -243,7 +243,7 @@ export const createModel = STATIC_MODE
   : (_u, f) => {
       const fd = new FormData();
       fd.append('name', f.name || '');
-      fd.append('category', f.category || 'Murti');
+      fd.append('category', f.category ?? 'Murti');
       fd.append('size', f.size || '');
       fd.append('material', f.material || 'Natural Marble');
       if (f.price !== null && f.price !== undefined && String(f.price).trim() !== '') {

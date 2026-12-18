@@ -205,7 +205,9 @@ export function createStaticStore({
       .sort((a, b) => b.id - a.id)
       .filter((m) => {
         const inStock = (m.pieces || []).filter((p) => p.status === 'in_stock').length;
-        const okCat = cat === 'All' || cat === m.category;
+        const okCat = cat === 'All' || (cat === 'Other'
+          ? !['Murti', 'Mandir', 'Tulsi Pot'].includes(m.category)
+          : cat === m.category);
         const okAvail = avail === 'any' || (avail === 'in_stock' && inStock > 0) || (avail === 'past' && inStock === 0);
         return !m.deleted && (showHidden || !m.hidden) && okCat && okAvail && m.name.toLowerCase().includes(s);
       });
@@ -222,7 +224,10 @@ export function createStaticStore({
   const createModel = async (u, f) => {
     if (!has(u, 'owner', 'admin')) throw new Error('Only the Owner or Admin can create models');
     if (!String(f.name || '').trim()) throw new Error('Enter a name');
-    if (!String(f.size || '').trim()) throw new Error('Enter a size');
+    const category = String(f.category ?? 'Murti').trim();
+    if (!category || category.length > 40) throw new Error('Enter a category name (up to 40 characters)');
+    const size = String(f.size || '').trim();
+    if (!size && category === 'Murti') throw new Error('Enter a size');
     const rawPrice = f.price === undefined || f.price === null || String(f.price).trim() === '' ? null : Number(f.price);
     if (rawPrice !== null && !(rawPrice > 0)) throw new Error('Price must be greater than 0');
     if (!f.photos?.length) throw new Error('Add at least one photo');
@@ -236,8 +241,8 @@ export function createStaticStore({
     const m = {
       id: Math.max(0, ...models.map((x) => x.id)) + 1,
       name: f.name.trim(),
-      category: f.category,
-      size: f.size.trim(),
+      category,
+      size,
       material: f.material,
       price: rawPrice !== null ? Math.round(rawPrice) : null,
       pieces: [],
@@ -257,13 +262,18 @@ export function createStaticStore({
     const m = models.find((x) => x.id === Number(mid) && !x.deleted);
     if (!m) throw new Error('Model not found');
 
+    const nextCategory = f.category === undefined ? m.category : String(f.category ?? '').trim();
+    if (!nextCategory || nextCategory.length > 40) throw new Error('Enter a category name (up to 40 characters)');
+    const nextSize = f.size === undefined ? m.size : String(f.size).trim();
+    if (!nextSize && nextCategory === 'Murti') throw new Error('Enter a size');
+
     const before = {};
     const after = {};
     const fields = ['name', 'size', 'category', 'material'];
     for (const k of fields) {
       if (f[k] !== undefined) {
         const val = String(f[k]).trim();
-        if (!val) throw new Error(`Enter a ${k}`);
+        if (!val && (k !== 'size' || nextCategory === 'Murti')) throw new Error(`Enter a ${k}`);
         if (val !== m[k]) {
           before[k] = m[k];
           after[k] = val;

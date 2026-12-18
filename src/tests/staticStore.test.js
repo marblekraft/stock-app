@@ -94,3 +94,47 @@ test('staticStore supports first-run owner setup when no env owner is set', asyn
   await store.undoModelAction(owner, deleted.undoToken);
   assert.equal((await store.getModel(created.id)).name, 'Ganesh');
 });
+
+test('staticStore allows blank size for Mandir and Tulsi Pot but requires it for Murti', async () => {
+  const store = createStaticStore({ env: {}, storage: makeMemoryStorage(), idbFactory: null });
+  await store.ready;
+  const owner = await store.setupOwner({ name: 'Vraj', username: 'vraj', pin: '654321' });
+  const photos = [{ blob: new Blob(['img'], { type: 'image/jpeg' }), w: 300, h: 400, url: 'blob:1' }];
+
+  await assert.rejects(() => store.createModel(owner, {
+    name: 'Ganesh',
+    category: 'Murti',
+    size: '',
+    photos,
+  }), /Enter a size/);
+  const murti = await store.createModel(owner, {
+    name: 'Ganesh',
+    category: 'Murti',
+    size: '2 ft',
+    photos,
+  });
+  await assert.rejects(() => store.updateModel(owner, murti.id, { size: '' }), /Enter a size/);
+
+  const tulsiPot = await store.createModel(owner, {
+    name: 'Tulsi Pot',
+    category: 'Tulsi Pot',
+    size: '',
+    photos,
+  });
+  assert.equal(tulsiPot.size, '');
+  const mandir = await store.updateModel(owner, tulsiPot.id, { category: 'Mandir', size: '' });
+  assert.equal(mandir.model.category, 'Mandir');
+  assert.equal(mandir.model.size, '');
+  await assert.rejects(() => store.updateModel(owner, tulsiPot.id, { category: 'Murti' }), /Enter a size/);
+
+  const customCategory = await store.createModel(owner, {
+    name: 'Garden Planter',
+    category: 'Garden Planter',
+    size: '',
+    photos,
+  });
+  assert.equal(customCategory.category, 'Garden Planter');
+  assert.equal((await store.listModels({ cat: 'Other' })).total, 1);
+  const renamedCategory = await store.updateModel(owner, customCategory.id, { category: 'Stone Decor' });
+  assert.equal(renamedCategory.model.category, 'Stone Decor');
+});

@@ -20,7 +20,7 @@ CREATE TABLE IF NOT EXISTS sessions (
 CREATE TABLE IF NOT EXISTS models (
   id SERIAL PRIMARY KEY,
   name TEXT NOT NULL,
-  category TEXT NOT NULL CHECK (category IN ('Murti', 'Mandir')),
+  category TEXT NOT NULL,
   size TEXT NOT NULL,
   material TEXT NOT NULL CHECK (material IN ('Natural Marble', 'Marble Dust')),
   price INTEGER CHECK (price IS NULL OR price > 0),
@@ -31,6 +31,8 @@ CREATE TABLE IF NOT EXISTS models (
   created_by INTEGER REFERENCES users(id),
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+ALTER TABLE models DROP CONSTRAINT IF EXISTS models_category_check;
 
 ALTER TABLE models ADD COLUMN IF NOT EXISTS hidden BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE models ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ;

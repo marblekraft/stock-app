@@ -5,6 +5,7 @@ import http from 'node:http';
 import sharp from 'sharp';
 import { ensureSchema, seedIfEmpty } from '../seed.js';
 import { createApp } from '../app.js';
+import { hashPin } from '../auth.js';
 import { pool, query } from '../db.js';
 
 let server;
@@ -257,4 +258,75 @@ test('health check, login, role permissions, model CRUD, and user management', a
   await query('DELETE FROM users WHERE username = $1', ['__test_user__']);
   await query(`DELETE FROM activity_log WHERE detail->>'model' = '__Test_Model__' OR detail->>'user' = '__test_user__' OR action = 'login'`);
   await query('DELETE FROM sessions WHERE token IN ($1, $2)', [salesLogin.body.token, ownerLogin.body.token]);
+});
+
+test('model API supports Tulsi Pot and named custom categories without a size', async () => {
+  const username = `__category_test_${process.pid}_${Date.now()}`;
+  const storageKeysBefore = new Set(storageObjects.keys());
+  let userId;
+  let modelId;
+
+  try {
+    const { rows } = await query(
+      'INSERT INTO users (username, name, pin_hash, roles) VALUES ($1, $2, $3, $4) RETURNING id',
+      [username, 'Category Test', hashPin('873621'), ['owner', 'admin']]
+    );
+    userId = rows[0].id;
+    const login = await apiJson('/api/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username, pin: '873621' }),
+    });
+    assert.equal(login.status, 200);
+    const ownerAuth = { Authorization: `Bearer ${login.body.token}` };
+
+    const missingMurtiSize = new FormData();
+    missingMurtiSize.append('name', '__Missing_Size__');
+    missingMurtiSize.append('category', 'Murti');
+    assert.equal((await apiJson('/api/models', { method: 'POST', headers: ownerAuth, body: missingMurtiSize })).status, 400);
+
+    const image = await sharp({
+      create: { width: 40, height: 50, channels: 3, background: { r: 220, g: 180, b: 140 } },
+    }).jpeg().toBuffer();
+    const form = new FormData();
+    form.append('name', '__Category_Test_Model__');
+    form.append('category', 'Tulsi Pot');
+    form.append('material', 'Natural Marble');
+    form.append('photos', new Blob([image], { type: 'image/jpeg' }), 'category-test.jpg');
+    const created = await apiJson('/api/models', { method: 'POST', headers: ownerAuth, body: form });
+    assert.equal(created.status, 201);
+    modelId = created.body.id;
+    assert.equal(created.body.category, 'Tulsi Pot');
+    assert.equal(created.body.size, '');
+
+    const custom = await apiJson(`/api/models/${modelId}`, {
+      method: 'PATCH',
+      headers: { ...ownerAuth, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ category: 'Garden Stand' }),
+    });
+    assert.equal(custom.status, 200);
+    assert.equal(custom.body.model.category, 'Garden Stand');
+    assert.equal(custom.body.model.size, '');
+
+    const otherModels = await apiJson('/api/models?cat=Other&q=__Category_Test_Model__', { headers: ownerAuth });
+    assert.equal(otherModels.body.total, 1);
+    assert.equal((await apiJson(`/api/models/${modelId}`, {
+      method: 'PATCH',
+      headers: { ...ownerAuth, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ category: 'Murti' }),
+    })).status, 400);
+  } finally {
+    if (modelId !== undefined) {
+      await query('DELETE FROM model_undo WHERE model_id = $1', [modelId]);
+      await query('DELETE FROM models WHERE id = $1', [modelId]);
+    }
+    if (userId !== undefined) {
+      await query('DELETE FROM activity_log WHERE user_id = $1', [userId]);
+      await query('DELETE FROM sessions WHERE user_id = $1', [userId]);
+      await query('DELETE FROM users WHERE id = $1', [userId]);
+    }
+    for (const key of [...storageObjects.keys()]) {
+      if (!storageKeysBefore.has(key)) storageObjects.delete(key);
+    }
+  }
 });

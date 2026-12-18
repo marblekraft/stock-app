@@ -4,7 +4,10 @@ import { shrink } from './photos';
 import { Top } from './ui';
 import { Menu, ManageModels, LogScreen, UsersScreen } from './Owner';
 
-const CATS = ['All', 'Murti', 'Mandir'];
+const CATS = ['All', 'Murti', 'Mandir', 'Tulsi Pot', 'Other'];
+const MODEL_CATEGORIES = ['Murti', 'Mandir', 'Tulsi Pot'];
+const OTHER_CATEGORY = '__other__';
+const sizeIsOptional = (category) => category !== 'Murti';
 const AVAIL = [['in_stock', 'In stock'], ['past', 'Past work']];
 const MAX_IMAGES = 10;
 const rupees = (n) => (n > 0 ? '₹ ' + n.toLocaleString('en-IN') : '');
@@ -95,7 +98,7 @@ function AddStock({ user, close, openNew, done }) {
   useEffect(() => { api.listModels({ q, limit: 6 }).then((r) => setRes(r.items)); }, [q]);
   const add = () =>
     api.addStock(user, m.id, n).then(
-      () => done(n + (n === 1 ? ' piece' : ' pieces') + ' added to ' + m.name + ' ' + m.size + '.'),
+      () => done(n + (n === 1 ? ' piece' : ' pieces') + ' added to ' + m.name + (m.size ? ' ' + m.size : '') + '.'),
       (e) => setErr(e.message)
     );
   return (
@@ -113,7 +116,7 @@ function AddStock({ user, close, openNew, done }) {
                     <span className="mini" style={{ backgroundImage: api.coverPhoto(x) ? undefined : api.cover(x) }}>
                       <Photo photo={api.coverPhoto(x)} preview width={56} height={56} />
                     </span>
-                    <span><span className="name">{x.name}</span><span className="sub">{x.category} · {x.size} · {x.material}</span></span>
+                    <span><span className="name">{x.name}</span><span className="sub">{x.category}{x.size && ` · ${x.size}`} · {x.material}</span></span>
                   </button>
                 </li>
               ))}
@@ -127,7 +130,7 @@ function AddStock({ user, close, openNew, done }) {
               <div className="mini" style={{ backgroundImage: api.coverPhoto(m) ? undefined : api.cover(m) }}>
                 <Photo photo={api.coverPhoto(m)} preview width={56} height={56} />
               </div>
-              <div><div className="name">{m.name}</div><p className="sub">{m.category} · {m.size} · {m.material}</p></div>
+              <div><div className="name">{m.name}</div><p className="sub">{m.category}{m.size && ` · ${m.size}`} · {m.material}</p></div>
               <button className="btn" style={{ width: 'auto', fontSize: 14, fontWeight: 500, padding: '0 14px', color: 'var(--text)' }} onClick={() => { setM(null); setErr(''); }}>Change</button>
             </div>
             <span className="label">How many pieces?</span>
@@ -222,7 +225,7 @@ function List({ user, sel, toggle, open, openBasket, logout, newModel }) {
                     </button>
                     <div>
                       <div className="name"><a href="#" onClick={(e) => { e.preventDefault(); open(m.id); }} style={{ color: 'inherit', textDecoration: 'none' }}>{m.name}</a></div>
-                      <p className="sub">{m.category} · {m.size}</p>
+                      <p className="sub">{m.category}{m.size && ` · ${m.size}`}</p>
                       <p className="sub" style={{ fontSize: 12 }}>{m.material}</p>
                     </div>
                     <div className="meta">
@@ -271,10 +274,18 @@ function Model({ user, id, back, sel, toggle, share, flash, addUndo, onDeleted }
   const [busy, setBusy] = useState(false);
   const [n, setN] = useState(1);
   const [view, setView] = useState(null);
-  const [edit, setEdit] = useState({ name: '', category: 'Murti', size: '', material: 'Natural Marble', price: '' });
+  const [edit, setEdit] = useState({ name: '', category: 'Murti', customCategory: '', size: '', material: 'Natural Marble', price: '' });
   const load = () => api.getModel(id).then((x) => {
     setM({ ...x, pieces: [...x.pieces] });
-    setEdit({ name: x.name, category: x.category, size: x.size, material: x.material, price: x.price > 0 ? String(x.price) : '' });
+    const isCustomCategory = !MODEL_CATEGORIES.includes(x.category);
+    setEdit({
+      name: x.name,
+      category: isCustomCategory ? OTHER_CATEGORY : x.category,
+      customCategory: isCustomCategory ? x.category : '',
+      size: x.size,
+      material: x.material,
+      price: x.price > 0 ? String(x.price) : '',
+    });
   });
   useEffect(() => { load(); }, [id]);
   const run = (p, doneMsg) => {
@@ -352,7 +363,7 @@ function Model({ user, id, back, sel, toggle, share, flash, addUndo, onDeleted }
             })}
           </div>
         )}
-        <p className="sub">{m.category} · {m.size} <Tag tone="grey">{m.material}</Tag></p>
+        <p className="sub">{m.category}{m.size && ` · ${m.size}`} <Tag tone="grey">{m.material}</Tag></p>
         {m.price > 0 && <p className="price">{rupees(m.price)}</p>}
         {api.SHOW_STOCK && (
           <>
@@ -388,9 +399,12 @@ function Model({ user, id, back, sel, toggle, share, flash, addUndo, onDeleted }
             <p className="label" style={{ marginTop: 0 }}>Owner tools</p>
             <label>Name<input className="field" value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} disabled={busy} /></label>
             <label>Category
-              <select className="field" value={edit.category} onChange={(e) => setEdit({ ...edit, category: e.target.value })} disabled={busy}><option>Murti</option><option>Mandir</option></select>
+              <select className="field" value={edit.category} onChange={(e) => setEdit({ ...edit, category: e.target.value })} disabled={busy}>
+                <option value="Murti">Murti</option><option value="Mandir">Mandir</option><option value="Tulsi Pot">Tulsi Pot</option><option value={OTHER_CATEGORY}>Other</option>
+              </select>
             </label>
-            <label>Size<input className="field" value={edit.size} onChange={(e) => setEdit({ ...edit, size: e.target.value })} disabled={busy} /></label>
+            {edit.category === OTHER_CATEGORY && <label>Category name<input className="field" required maxLength={40} value={edit.customCategory} onChange={(e) => setEdit({ ...edit, customCategory: e.target.value })} disabled={busy} /></label>}
+            <label>Size{sizeIsOptional(edit.category) ? ' (optional)' : ''}<input className="field" required={!sizeIsOptional(edit.category)} value={edit.size} onChange={(e) => setEdit({ ...edit, size: e.target.value })} disabled={busy} /></label>
             <label>Material
               <select className="field" value={edit.material} onChange={(e) => setEdit({ ...edit, material: e.target.value })} disabled={busy}><option>Natural Marble</option><option>Marble Dust</option></select>
             </label>
@@ -401,7 +415,11 @@ function Model({ user, id, back, sel, toggle, share, flash, addUndo, onDeleted }
                 style={{ flex: 1 }}
                 disabled={busy}
                 onClick={() => run(
-                  api.updateModel(user, m.id, { ...edit, price: edit.price.trim() === '' ? null : Number(edit.price) }),
+                  api.updateModel(user, m.id, {
+                    ...edit,
+                    category: edit.category === OTHER_CATEGORY ? edit.customCategory.trim() : edit.category,
+                    price: edit.price.trim() === '' ? null : Number(edit.price),
+                  }),
                   'Model details saved'
                 )}
               >
@@ -492,8 +510,8 @@ function Basket({ user, ids, back, remove, flash }) {
       const lower = (t) => t.charAt(0).toLowerCase() + t.slice(1);
       setMsg(
         api.SHOW_STOCK
-          ? ['Hello! Pieces we discussed:', ...r.items.map((i) => `• ${i.name} ${i.size}: ${lower(i.label.text)}${i.label.tone === 'green' && i.price > 0 ? ' (' + rupees(i.price) + ')' : ''}`)].join('\n')
-          : ['Hello! Models we discussed:', ...r.items.map((i) => `• ${i.name} ${i.size}${i.price > 0 ? ' (' + rupees(i.price) + ')' : ''}`)].join('\n')
+          ? ['Hello! Pieces we discussed:', ...r.items.map((i) => `• ${i.name}${i.size ? ' ' + i.size : ''}: ${lower(i.label.text)}${i.label.tone === 'green' && i.price > 0 ? ' (' + rupees(i.price) + ')' : ''}`)].join('\n')
+          : ['Hello! Models we discussed:', ...r.items.map((i) => `• ${i.name}${i.size ? ' ' + i.size : ''}${i.price > 0 ? ' (' + rupees(i.price) + ')' : ''}`)].join('\n')
       );
     }, (e) => { if (active) setErr(e.message); });
     api.shareFiles(ids).then((f) => { if (active) setFiles(f); }).catch(() => {});
@@ -550,7 +568,7 @@ function Basket({ user, ids, back, remove, flash }) {
             <div className="mini" style={{ backgroundImage: i.imageUrl ? undefined : i.bg }}>
               {i.imageUrl && <img className="mini-image" src={i.imageUrl} width={56} height={56} alt="" loading="lazy" decoding="async" />}
             </div>
-            <div><div className="name">{i.name}</div><p className="sub">{i.size}</p>{api.SHOW_STOCK ? <Tag tone={i.label.tone}>{i.label.text}</Tag> : (i.price > 0 && <p className="sub">{rupees(i.price)}</p>)}</div>
+            <div><div className="name">{i.name}</div>{i.size && <p className="sub">{i.size}</p>}{api.SHOW_STOCK ? <Tag tone={i.label.tone}>{i.label.text}</Tag> : (i.price > 0 && <p className="sub">{rupees(i.price)}</p>)}</div>
             <button aria-label={'Remove ' + i.name} onClick={() => remove(i.modelId, i.photoId)}>✕</button>
           </div>
         ))}
@@ -577,12 +595,13 @@ function Basket({ user, ids, back, remove, flash }) {
 }
 
 function NewModel({ user, back, done }) {
-  const [f, setF] = useState({ name: '', category: 'Murti', num: '', unit: 'ft', material: 'Natural Marble', price: '' });
+  const [f, setF] = useState({ name: '', category: 'Murti', customCategory: '', num: '', unit: 'ft', material: 'Natural Marble', price: '' });
   const [photos, setPhotos] = useState([]);
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
   const [saving, setSaving] = useState(false);
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
+  const optionalSize = sizeIsOptional(f.category);
   const pick = async (e) => {
     const files = [...e.target.files];
     e.target.value = '';
@@ -597,11 +616,14 @@ function NewModel({ user, back, done }) {
     setBusy(false);
   };
   const save = () => {
-    if (!(Number(f.num) > 0)) return setErr('Enter the size');
+    if (!optionalSize && !(Number(f.num) > 0)) return setErr('Enter the size');
+    if (f.num && !(Number(f.num) > 0)) return setErr('Enter a valid size');
     setErr('');
     setSaving(true);
     const price = f.price.trim() === '' ? null : Number(f.price);
-    api.createModel(user, { name: f.name, category: f.category, size: f.num + ' ' + f.unit, material: f.material, price, photos })
+    const size = f.num ? f.num + ' ' + f.unit : '';
+    const category = f.category === OTHER_CATEGORY ? f.customCategory.trim() : f.category;
+    api.createModel(user, { name: f.name, category, size, material: f.material, price, photos })
       .then((m) => done(m.id, m.name), (x) => { setErr(x.message); setSaving(false); });
   };
   return (
@@ -610,11 +632,14 @@ function NewModel({ user, back, done }) {
       <div className="scroll form">
         <label>Name<input className="field" value={f.name} onChange={set('name')} disabled={saving} /></label>
         <label>Category
-          <select className="field" value={f.category} onChange={set('category')} disabled={saving}><option>Murti</option><option>Mandir</option></select>
+          <select className="field" value={f.category} onChange={set('category')} disabled={saving}>
+            <option value="Murti">Murti</option><option value="Mandir">Mandir</option><option value="Tulsi Pot">Tulsi Pot</option><option value={OTHER_CATEGORY}>Other</option>
+          </select>
         </label>
-        <label>Size
+        {f.category === OTHER_CATEGORY && <label>Category name<input className="field" required maxLength={40} value={f.customCategory} onChange={set('customCategory')} disabled={saving} /></label>}
+        <label>Size{optionalSize ? ' (optional)' : ''}
           <span className="two">
-            <input className="field" type="number" min="0" step="any" inputMode="decimal" value={f.num} onChange={set('num')} disabled={saving} />
+            <input className="field" type="number" min="0" step="any" inputMode="decimal" value={f.num} onChange={set('num')} required={!optionalSize} disabled={saving} />
             <select className="field" style={{ width: 96, flex: 'none' }} aria-label="Unit" value={f.unit} onChange={set('unit')} disabled={saving}><option>ft</option><option>in</option></select>
           </span>
         </label>
